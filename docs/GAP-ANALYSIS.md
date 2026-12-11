@@ -1,8 +1,13 @@
 # Gap analysis
 
-Eight defects found in the imported tree. Each row names a behaviour that can
-be observed, the fix, and the test or command that proves the fix. No row says
+Defects found in the imported tree. Each row names a behaviour that can be
+observed, the fix, and the test or command that proves the fix. No row says
 "refactor for clarity".
+
+The first eight were found on import. D15 is the one that mattered: the engine
+was carefully, honestly, and consistently building something that was not the
+newest release.
+
 
 | # | Defect | Root cause | Blast radius | Fix | Proof |
 |---|---|---|---|---|---|
@@ -15,14 +20,31 @@ be observed, the fix, and the test or command that proves the fix. No row says
 | D7 | dead job referencing the wrong toolchain | `download-tools` job is `if: ${{ false }}` and still curls `revanced-cli` jars in a Morphe-only pipeline | misleading, costs nothing, teaches the wrong thing | job deleted | workflow has no `download-tools` job |
 | D8 | no test proves the freshness claim | `tests/` covered parsers and helpers, never "is the thing we shipped the newest patched thing" | the product's only claim was untested | `engine` unit suite + live suite below | `pytest tests/unit -q`; `pytest tests/live -q -m live` |
 
+## Defects found in the second pass: the engine was honest about the wrong version
+
+| # | Defect | Root cause | Blast radius | Fix | Proof |
+|---|---|---|---|---|---|
+| D15 | **the newest release was never built** | `target = min(public, ceiling)`; `morphe patch` was invoked without `--force`, and `src/__main__.py` carried a comment explaining that force was deliberately withheld so the version-retry loop could descend | every app was published one or more releases behind the version its users can install — YouTube by 14, YouTube Music by 14 — while the release page called itself `alwayslatest`. The engine measured the gap accurately and then treated the measurement as the product | `engine/freshness/decide.py` targets `public`; `src/__main__.py` appends `--force` when `ALWAYSLATEST_FORCE=1`, which `engine build` and the workflow both set from `decision.mode`; the ceiling becomes `fallback_version` | `tests/unit/test_decide.py::test_a_newer_public_release_is_built_forced_not_skipped`; the workflow's two-attempt build step; `docs/STATUS.md` records the first forced build |
+| D16 | the daily loop covered 3 of the 21 apps upstream shipped | `PRIORITY_APPS = ("youtube", "youtube-music", "duolingo")` was the default for `engine freshness`, and the workflow hardcoded the same three | 24 of 28 catalogued apps were never resolved, let alone built; the release page could not have covered the catalogue it implied | default is now every app in `patch-config.json`; the workflow passes `--apps` only when a dispatch names apps | `tests/unit/test_cli_smoke.py::test_freshness_without_an_app_list_covers_the_whole_catalogue` |
+| D17 | 7 apps the sources support were absent from the build list | upstream's `patch-config.json` listed 21 apps although the tree contains patch sources for more; nothing cross-checked descriptors against the build list | `1-1-1-1`, `adm`, `facebook`, `netflix`, `red-ball-4`, `spotify` and `tiktok` had a patch source and a package but were never built | both `patch-config.json` and `arch-config.json` extended to 28; `bundle_repo_for()` resolves every one | `python -c "from engine.config import load_catalog; ..."` reports 28 entries, none missing a package or a bundle |
+| D18 | one app was permanently `FAILED` for a parsing reason | `bundle_repo_for()` only understood GitHub `user/repo` references; `sdmaidse`'s bundle is on **GitLab**, described by `project` | `eu.darken.sdmse` could never be resolved no matter how healthy its source was, and the failure looked like an upstream outage | non-GitHub providers are returned as `provider:reference` and handed to the patcher as a repository URL it fetches itself | `load_catalog()` shows `sdmaidse -> gitlab:Paresh-Maheshwari/paresh-patches` |
+| D19 | `built_version` held a plan, not a fact | `resolve` wrote the intended version into `built_version`; a row whose build job never ran still read as built | the release body could advertise a version no artifact contained, and did: a planned 21.49.127 would have been printed beside a 21.35.448 file | `FreshnessRecord` gains `target` (the plan); only a build job writes `built_version`; `engine apply-outcomes` merges the jobs' outcome files and demotes a planned build with no artifact to `FAILED` | `tests/unit/test_outcomes.py`, all five tests |
+| D20 | the default freshness path crashed on its first real run | `catalog` is a dict in `cmd_freshness`, so `[entry.app for entry in catalog]` iterated strings and raised `AttributeError` | the moment the default changed from three apps to all of them, the resolve job would have died before probing anything — and no test executed that path | `list(catalog)`; a test runs `freshness` with no `--apps` and asserts it covers exactly the catalogue | `test_freshness_without_an_app_list_covers_the_whole_catalogue` |
+| D21 | a blocked bundle was indistinguishable from a missing one | `resolve_ceiling` reported every failure as "no bundle could be read" | `duolingo`'s HTTP 403 `{"reason":"tos"}` read like a network blip, so the run looked retryable when it is not | the source error is carried into the reason verbatim, and `FAILED` publishes nothing | `engine freshness` prints `bundle source hoo-dles/morphe-patches unreadable: HTTP 403 Forbidden: {"reason":"tos"}` |
+| D22 | six healthy bundles were reported unreadable | `_VERSION_LINE` accepted only `x.y.z` with a three-digit-or-shorter major, so Reddit's `2026.40.0` (four-digit year) and Instagram's `457.0.0.55.73` (five segments) matched nothing; the second listing was parsed with a `major <= 60` heuristic that rejected the same strings | reddit, instagram, threads, facebook, discord, oddmar and pocketcasts were reported "CLI returned no versions" — the failure blamed upstream for a local regex, and hid seven apps from the whole pipeline | segments are `1,5` digits wide, up to five of them, and the second listing is matched as a whole indented line so a version quoted in a description cannot be counted | `tests/unit/test_ceiling_parse.py`, six tests built from the real CLI output of both apps |
+| D23 | the same shape blindness hid the *public* version | three separate bugs in `public_version.py`: `_plausible` capped the major at 60; the APKPure byte scan matched exactly three segments with no word boundary, so `2026.49.0` became `026.49.0`; the Play resolver requested `hl=en_IN&gl=IN`, which returns **404** for part of the catalogue, and then looked for `[[["x"]]]`, a shape Play no longer emits | reddit read as major 26 (older than a bundle supporting 2026), facebook/instagram fell back to Aptoide's stale build, and `1-1-1-1`/`minimalwidgets` could not be resolved at all — each one became `FAILED` or a build of a version that was not the newest | the scan accepts 2–5 segments with digit/dot boundaries; the major bound is 0–9999; Play tries `en-US` before `en-IN` and extracts quoted versions with three or more segments, which excludes ratings and the Android level | `tests/unit/test_public_version_scan.py`, eight tests; a live probe returns facebook `589.0.0.103.55`, instagram `458.0.0.58.163`, discord `357.17`, `1-1-1-1` `6.38.12`, minimalwidgets `2.2.11` |
+
 ## Tests that exist because of this table
 
 | Test | Defect | What it asserts |
 |---|---|---|
-| `tests/unit/test_decide.py` | D3 | all five statuses, numeric ordering, `REGRESSION` never publishes, rollback only when authorised |
+| `tests/unit/test_decide.py` | D3, D15 | every status, that the target is the public release, that a newer public release is `BUILD`/`forced` and not `PATCH_GAP`, that `REGRESSION` never publishes, that rollback needs authorisation, that a missing bundle still fails |
+| `tests/unit/test_outcomes.py` | D19 | the outcome file wins over the plan: a forced build that fell back publishes the gap, a skip records no build, a planned build with no outcome is demoted to `FAILED`, counts follow the merged rows |
 | `tests/unit/test_version_parse.py` | D3 | `1.10.0 > 1.9.9`, four-part build numbers, Discord's `351.11.-.Stable`, channel and ABI suffixes |
 | `tests/unit/test_freshness_contract.py` | D8 | schema, counts, and a monotonic comparison between two snapshots |
 | `tests/unit/test_asset_prune.py` | D4 | identity matching deletes the old version and never the current one |
+| `tests/unit/test_cli_smoke.py` | D10, D16, D20 | `freshness`, `matrix`, `notes` and `apply-outcomes` execute end to end, the no-`--apps` default covers exactly the catalogue, and the matrix carries `target`, `fallback` and `mode` |
+| `tests/unit/test_ceiling_parse.py` | D22 | the patcher's two listings parse real Reddit and Instagram version strings, a five-segment version is accepted, and a version quoted in prose is not |
 | `tests/live/test_public_latest.py` | D8 | a live probe resolves a version from at least one HTTP 200 source |
 | `tests/live/test_ceiling.py` | D8 | the real CLI returns a non-empty ceiling for each priority package |
 

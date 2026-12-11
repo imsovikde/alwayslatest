@@ -4,25 +4,56 @@
 
 `build.yml` runs at `30 0 * * *` (06:00 IST). It:
 
-1. resolves the public version and the patch ceiling for every app in the
-   catalogue, writing `freshness.json`;
-2. builds every app whose decision is `BUILD` or `PATCH_GAP`;
-3. verifies each built artifact inside the artifact (manifest version, signer);
-4. updates the single `latest` release in place: upload new, rewrite notes,
+1. resolves the public version and the patch ceiling for **every app in
+   `patch-config.json`**, writing `freshness.json`;
+2. builds every app whose decision is `BUILD` — `native` when the bundle
+   supports the release, `forced` (`morphe patch --force`) when it does not;
+3. if a forced build exits `4` (patches did not apply), retries the same app at
+   the bundle's ceiling and records `PATCH_GAP`;
+4. verifies each artifact: manifest version, and a signature `apksigner`
+   accepts; only verified files are staged for upload;
+5. merges what each job actually did (`engine apply-outcomes`) into the audit
+   before writing the release body;
+6. updates the single `latest` release in place: upload new, rewrite notes,
    delete superseded;
-5. fails the run if any app is `REGRESSION`.
+7. fails the run if any app is `REGRESSION`.
 
-A `FAILED` app does not fail the run. It is a fact about the world — a blocked
-bundle, a dead mirror — and the release page states it. `python -m engine
-freshness --strict` is the opt-in that makes it fatal.
+Exit codes from the build step are load-bearing:
 
-A run where nothing needs building still refreshes `freshness.json`, so the
-release page shows liveness rather than silence.
+| Code | Meaning | Workflow reaction |
+|---|---|---|
+| 0 | a verified APK exists | attach it |
+| 3 | nothing obtainable (mirror did not serve the release) | `SKIP`, spend nothing else |
+| 4 | the patches did not apply | retry at the ceiling, then publish `PATCH_GAP` |
+| 1 | anything else | fail the job |
+
+A `SKIP` app spends nothing. It is not an "up to date" claim, and the release
+body says which one it is. A `FAILED` app does not fail the run: it is a fact
+about the world — a blocked bundle, a dead mirror — and the release page states
+it. `python -m engine freshness --strict` is the opt-in that makes it fatal.
+
+## Building one app on demand
+
+From Actions → **build** → *Run workflow*:
+
+- `apps` empty → the whole catalogue.
+- `apps` = `spotify` (or several, space separated) → just those.
+- `force` false → refuse to build anything newer than the bundle's own ceiling.
+
+The identical thing locally:
+
+```bash
+python -m engine build --app spotify                 # newest release, forced if needed
+python -m engine build --app youtube --version 21.49.127   # pin a version
+python -m engine build --app youtube --dry-run       # decide, print, build nothing
+```
 
 ## An app is stuck at `PATCH_GAP`
 
-That is the normal state of a healthy pipeline when patches lag. Nothing is
-broken. Check the size of the gap:
+`PATCH_GAP` now means something specific: the newest release was attempted with
+`--force` and the patched output did not verify, so the bundle's ceiling was
+built instead. It is the fallback, not the plan. The release body names both
+numbers.
 
 ```bash
 python -m engine freshness --apps <app>
@@ -34,33 +65,39 @@ If the ceiling has not moved in two weeks, watch the bundle repository:
 gh release list --repo MorpheApp/morphe-patches --limit 5
 ```
 
-The engine reads dev and stable by default, so a dev bundle that patches the
-newer version will be adopted on the next run with no code change.
+A dev bundle that patches the newer version is adopted on the next run with no
+code change, and the app goes back to `native` `BUILD`.
 
 ## An app is `FAILED`
 
-Three causes, in order of frequency:
+Four causes, in order of frequency:
 
 1. **bundle source unreachable.** Duolingo is the standing example:
    `hoo-dles/morphe-patches` returns `HTTP 403 — repository access blocked`.
    Nothing to do but wait or point `sources/hoodles.json` at a live fork.
-2. **no public version resolved.** APKPure's API and Aptoide both failed. Re-run
+2. **bundle unreadable by the parser.** The reason string quotes the CLI:
+   `CLI returned no versions`. Check that the version shape is covered —
+   Reddit's `2026.40.0`, Instagram's `457.0.0.55.73` and Discord's
+   `351.11 - Stable` are all real cases that once failed here.
+3. **no public version resolved.** APKPure's API and Aptoide both failed, or the
+   app's version shape is outside what `_plausible` accepts. Re-run
    `python -m engine doctor`; the per-source table names the failing probe.
-3. **target not downloadable.** The version exists and is patchable but no
-   credential-free mirror serves it. APKMirror serves `21.35.448` through a
-   presigned R2 URL that expires in an hour; APKPure tops out at `21.35.447`.
+4. **target not downloadable.** The version exists and is patchable but no
+   credential-free mirror serves it. The job exits 3 and the app is skipped
+   rather than built from something older.
 
 ## An app is `REGRESSION`
 
-Something reduced the ceiling below the published version — usually a bundle
-that dropped support for the version we build. Do **not** publish. Either wait
-for the bundle to catch up, or roll back deliberately:
+The public release is older than what is already published, or something
+reduced the ceiling below it. Do **not** publish. Either wait, or roll back
+deliberately:
 
 ```bash
-python -m engine build --app <app> --rollback-to <version> --rollback-authorized
+python -m engine build --app <app> --version <version> --rollback-authorized
 ```
 
-The release note records the rollback, who authorised it, and why.
+The release note records the rollback, the version, and the fact that it was
+authorised.
 
 ## A mirror died
 
