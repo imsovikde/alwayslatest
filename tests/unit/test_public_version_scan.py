@@ -1,11 +1,10 @@
-"""Reading a version out of APKPure's protobuf without mangling it.
+"""Reading a version out of APKPure and Play without inventing one.
 
 Two real failures motivated these tests:
 
-* The byte scanner had no left boundary, so it started one character into a
-  longer number: a payload containing ``2026.49.0`` produced ``026.49.0``.
-  That string then compared as major 26 against a bundle ceiling of 2026 and
-  the decision logic concluded, confidently, that Reddit was up to date.
+* Scanning APKPure's protobuf for "anything that looks like a version" put a
+  review count ahead of the release: YouTube resolved to ``999.99`` while the
+  payload's own signed download filename said ``21.49.127``.
 * ``_plausible`` capped the major at 60, which is a YouTube-shaped assumption.
   Reddit's 2026, Instagram's 457, Facebook's 589 and Oddmar's 0.111 were all
   rejected, so six apps read as "public version unresolved".
@@ -13,32 +12,56 @@ Two real failures motivated these tests:
 
 from __future__ import annotations
 
+import base64
+
 from engine.freshness import public_version as pv
 
 
-def _scan(payload: bytes) -> list[str]:
-    found = []
-    for match in pv._VERSION_RE.finditer(payload):
-        candidate = match.group(1).decode()
-        if pv._plausible(candidate):
-            found.append(candidate)
-    return found
+def _fn_payload(*filenames: str) -> bytes:
+    """Build the `_fn=<base64>` shape the real payload uses."""
+    parts = []
+    for filename in filenames:
+        encoded = base64.b64encode(filename.encode()).decode()
+        parts.append(f"_fn={encoded}".encode())
+    return b"\x08\x01" + b"\x00".join(parts) + b"\x00"
 
 
-def test_a_four_digit_major_is_not_split() -> None:
-    """The exact defect: 2026.49.0 must not become 026.49.0."""
-    assert _scan(b"com.reddit.frontpage\x00\x012026.49.0\x00") == ["2026.49.0"]
+def test_the_filename_is_the_version_not_a_review_count() -> None:
+    """YouTube's payload contains 999.99 as data; its filename says 21.49.127."""
+    body = _fn_payload(
+        "YouTube_v21.49.127_apkpure.com.xapk",
+        "YouTube_v21.49.127_apkpure.com.apk",
+        "YouTube_v21.49.127-SECONDARY_apkpure.com.apk",
+        "YouTube_v21.48.10_apkpure.com.apk",
+    )
+    assert set(pv.versions_from_apkpure(body)) == {"21.49.127", "21.48.10"}
 
 
-def test_a_five_segment_version_is_read_whole() -> None:
-    """The byte shape of a real APKPure payload for com.facebook.katana.
+def test_a_long_build_component_is_kept() -> None:
+    """Gboard is 18.8.3.1022711984; truncating the build number invents a version."""
+    body = _fn_payload(
+        "Gboard_v18.8.3.1022711984-release-arm64-v8a_apkpure.com.xapk",
+    )
+    assert pv.versions_from_apkpure(body) == ("18.8.3.1022711984",)
 
-    The version is a length-delimited protobuf field, so the byte before it is
-    a length prefix, not a dot — and the byte after it is ``:``, not the end of
-    the buffer. Both are why a stricter pattern matched nothing.
-    """
-    payload = b"\x0e589.0.0.103.55:\x28\x8a\x3c\x4b\x26\x2d"
-    assert _scan(payload) == ["589.0.0.103.55"]
+
+def test_a_google_maps_filename_is_read_whole() -> None:
+    body = _fn_payload("Google_Maps_v26.49.00.1032234246_apkpure.com.apk")
+    assert pv.versions_from_apkpure(body) == ("26.49.00.1032234246",)
+
+
+def test_a_payload_without_signed_urls_yields_nothing() -> None:
+    """junk numbers alone must not become a version."""
+    assert pv.versions_from_apkpure(b'\x22\x06999.99\x00') == ()
+
+
+def test_a_channel_suffix_does_not_hide_the_version() -> None:
+    """Discord's filename is 'Discord_v357.17 - Stable_apkpure.com.xapk'."""
+    body = _fn_payload(
+        "Discord_v357.17 - Stable_apkpure.com.xapk",
+        "Discord_v357.13 - Stable_apkpure.com.xapk",
+    )
+    assert set(pv.versions_from_apkpure(body)) == {"357.17", "357.13"}
 
 
 def test_a_four_digit_major_is_plausible() -> None:
@@ -53,24 +76,11 @@ def test_absurd_numbers_are_still_rejected() -> None:
     assert not pv._plausible("131.0.0.123456789")
 
 
-def test_a_version_code_is_not_a_version() -> None:
-    """``7078272282`` is a single number, not a dotted version."""
-    assert _scan(b"\x08\x887078272282") == []
-
-
-def test_ordinary_versions_survive() -> None:
-    assert _scan(b"\x0821.49.127\x08") == ["21.49.127"]
-
-
 def test_play_page_versions_exclude_ratings_and_android_level() -> None:
     """Captured shape: the page quotes the version, the rating, and "7.0"."""
-    from engine.freshness.public_version import versions_from_play_html
-
     html = '"4.7","7.0","6.38.11","6.38.12","1.1.1.1"'
-    assert sorted(set(versions_from_play_html(html))) == ["1.1.1.1", "6.38.11", "6.38.12"]
+    assert sorted(set(pv.versions_from_play_html(html))) == ["1.1.1.1", "6.38.11", "6.38.12"]
 
 
 def test_play_page_without_a_version_yields_nothing() -> None:
-    from engine.freshness.public_version import versions_from_play_html
-
-    assert versions_from_play_html('"4.5","4.6","7.0"') == ()
+    assert pv.versions_from_play_html('"4.5","4.6","7.0"') == ()

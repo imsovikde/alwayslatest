@@ -50,16 +50,16 @@ def test_failed_app_never_disappears() -> None:
 
 def test_current_app_lands_in_the_right_section() -> None:
     body = _render()
-    already = body.split("## Already current")[1].split("## Failed")[0]
-    assert "reddit" in already
-    assert "youtube" not in already
+    synced = body.split("## Skipped - nothing to do")[1].split("## Failed")[0]
+    assert "reddit" in synced
+    assert "youtube" not in synced
 
 
 def test_status_counts_are_stated() -> None:
     body = _render()
     assert "`PATCH_GAP 1`" in body
     assert "`FAILED 1`" in body
-    assert "`UP_TO_DATE 1`" in body
+    assert "`SKIP 1`" in body
 
 
 def test_render_is_deterministic() -> None:
@@ -101,6 +101,36 @@ def test_a_resolved_build_with_no_artifact_is_called_out() -> None:
     assert "## Resolved a build, attached nothing" in body
     section = body.split("## Resolved a build, attached nothing")[1].split("##")[0]
     assert "youtube" in section
+
+
+def test_the_release_does_not_claim_to_hold_nothing_when_it_holds_assets() -> None:
+    """A run that rebuilds nothing still has files in the release section."""
+    payload = to_json(
+        [_record("youtube", "SKIP", None, "21.49.127", "21.35.448")],
+        generated_at="2026-12-12T00:00:00Z",
+    )
+    body = render_release_notes(
+        payload,
+        artifacts=[],
+        existing=[
+            {"name": "youtube-universal-morphe-v21.35.448.apk", "size_bytes": 200_929_369},
+        ],
+    )
+    assert "`APKs 0`" in body
+    assert "_nothing was rebuilt in this run_" in body
+    assert "## Held in the release, not rebuilt this run" in body
+    assert "youtube-universal-morphe-v21.35.448.apk" in body
+    assert "no APK was attached to this release" not in body
+
+
+def test_skip_is_counted_and_explained() -> None:
+    payload = to_json(
+        [_record("youtube", "SKIP", None, "21.49.127", "21.35.448")],
+        generated_at="2026-12-12T00:00:00Z",
+    )
+    body = render_release_notes(payload)
+    assert "`SKIP 1`" in body
+    assert "## Skipped - nothing to do, nothing spent" in body
 
 
 def test_a_bom_prefixed_json_file_still_loads(tmp_path) -> None:

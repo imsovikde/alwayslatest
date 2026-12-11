@@ -66,10 +66,26 @@ def apply_outcomes(payload: dict, outcomes: Iterable[dict]) -> dict:
         row["failed_patches"] = list(outcome.get("failed_patches") or [])
 
         if status == STATUS_BUILD:
-            row["status"] = STATUS_BUILD
-            row["built_version"] = version or row.get("built_version")
+            built = version or row.get("built_version")
+            public = (row.get("public") or {}).get("version")
+            row["built_version"] = built
             row["mode"] = outcome.get("mode") or row.get("mode") or "native"
-            row["behind"] = "0"
+            if built and public and v.lt(built, public):
+                # The job reported success but produced something older than
+                # the release it was aiming at — the download retried "latest"
+                # and the mirror served a previous build. That is a gap, not a
+                # fresh build, and it must not be labelled BUILD with a zero
+                # distance.
+                row["status"] = STATUS_PATCH_GAP
+                row["behind"] = v.behind_by(built, public)
+                _note(
+                    row,
+                    f"the build job produced {built}, which is older than the public "
+                    f"release {public}; published as a gap",
+                )
+            else:
+                row["status"] = STATUS_BUILD
+                row["behind"] = "0"
             if row["failed_patches"]:
                 _note(
                     row,

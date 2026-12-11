@@ -340,11 +340,20 @@ jobs:
               print("no APK arrived from the build jobs")
           PY
 
+      - name: Record what the release already holds
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release view latest --json assets > out/existing.json 2>/dev/null || \
+            echo '{"assets": []}' > out/existing.json
+          cat out/existing.json
+
       - name: Render the release body from the artifacts that arrived
         run: |
           python -m engine notes \
             --in out/freshness.json \
             --assets out/artifacts.json \
+            --existing out/existing.json \
             --out out/RELEASE_NOTES.md
 
       - name: Assemble release assets

@@ -60,9 +60,19 @@ APKPURE_HEADERS = {
 #: * the boundaries exclude a neighbouring digit or dot, because a
 #:   three-segment pattern without them started one character into
 #:   ``2026.49.0`` and produced ``026.49.0``, which then compared as major 26.
+#: Version-shaped runs in the protobuf are not used to resolve anything: a
+#: review count and a price are version-shaped too. Kept only as the shape
+#: reference for the live tests.
 _VERSION_RE = re.compile(rb"(?<![\d.])(\d{1,4}(?:\.\d{1,4}){1,4})(?![\d.])")
 
-DEFAULT_SOURCES = ("apkpure_api", "aptoide_api", "playstore_html")
+#: Aptoide is deliberately absent. Its default ``/app/get`` answers from an
+#: arbitrary store, and for the catalogue's most important apps that store is
+#: the TV or watch variant: YouTube came back as 20.26.46 from ``appstv`` and
+#: Google Maps as 11.127.0102 from ``appswatch``, both far below the phone
+#: release. A source that confidently names the wrong variant is worse than a
+#: source that is silent, because "take the highest answer" cannot tell.
+#: ``resolve_aptoide`` is kept for explicit use and for the live tests.
+DEFAULT_SOURCES = ("apkpure_api", "playstore_html")
 
 
 def _fetch(url: str, headers: dict[str, str] | None = None, timeout: int = 30) -> tuple[int, bytes]:
@@ -109,7 +119,15 @@ def _plausible(version: str) -> bool:
 
 
 def resolve_apkpure(package: str, timeout: int = 45) -> SourceProbe:
-    """Read APKPure's protobuf version list and return its highest version."""
+    """Read APKPure's own filename for each release and return the highest.
+
+    The payload is a protobuf. Instead of vendoring a .proto that goes stale,
+    this reads the signed download URLs: each carries ``_fn=<base64>`` and the
+    decoded filename is ``<App>_v<version>_apkpure.com.<ext>``. That string is
+    the vendor's own name for the release, so it cannot be confused with a
+    review count, a price, or a version code — which is what a free-form scan
+    of the same bytes produced (YouTube 999.99).
+    """
     url = (
         "https://api.pureapk.com/m/v3/cms/app_version"
         f"?hl=en-US&package_name={package}"
@@ -123,22 +141,31 @@ def resolve_apkpure(package: str, timeout: int = 45) -> SourceProbe:
     if status != 200 or not body:
         return SourceProbe(name=name, url=url, status=status, error="empty or non-200 response")
 
-    # The payload is a protobuf. Rather than vendor a .proto file that would
-    # go stale, scan the wire bytes for version-shaped ASCII and keep the
-    # highest plausible one, after confirming the payload really is about this
-    # package.
     if package.encode() not in body:
         return SourceProbe(name=name, url=url, status=status, error="payload does not mention the package")
 
-    found = []
-    for match in _VERSION_RE.finditer(body):
-        candidate = match.group(1).decode()
-        if _plausible(candidate):
-            found.append(candidate)
+    found = versions_from_apkpure(body)
     if not found:
-        return SourceProbe(name=name, url=url, status=status, error="no version-shaped bytes found")
+        return SourceProbe(name=name, url=url, status=status, error="no signed download URL carried a version")
 
     return SourceProbe(name=name, url=url, status=status, version=v.max_version(found))
+
+
+def versions_from_apkpure(body: bytes) -> tuple[str, ...]:
+    """Decode every ``_fn`` filename in an APKPure payload into its version."""
+    import base64
+
+    found: list[str] = []
+    for match in _APKPURE_FILENAME.finditer(body):
+        raw = match.group(1)
+        try:
+            filename = base64.b64decode(raw + b"=" * (-len(raw) % 4)).decode("ascii")
+        except (ValueError, UnicodeDecodeError):
+            continue
+        version = _APKPURE_VERSION.search(filename)
+        if version:
+            found.append(version.group(1))
+    return tuple(found)
 
 
 def resolve_aptoide(package: str, timeout: int = 30) -> SourceProbe:
@@ -177,6 +204,15 @@ def resolve_aptoide(package: str, timeout: int = 30) -> SourceProbe:
 
 _PLAY_LOCALES = ("hl=en&gl=US", "hl=en_IN&gl=IN")
 _PLAY_QUOTED = re.compile(r'"(\d{1,4}(?:\.\d{1,4}){2,4})"')
+
+#: APKPure signs every download URL with a ``_fn`` parameter holding the
+#: base64 of the real filename, e.g. ``YouTube_v21.49.127_apkpure.com.xapk``.
+#: That filename is the vendor's own name for the release: it is exact, it
+#: carries the full version, and it is present for every package the service
+#: hosts. Scanning the protobuf for "anything that looks like a version" is
+#: what produced 999.99, because review counts and prices look the same.
+_APKPURE_FILENAME = re.compile(rb"_fn=([A-Za-z0-9+/=]+)")
+_APKPURE_VERSION = re.compile(r"_v(\d{1,5}(?:\.\d{1,10}){1,4})(?=[\s_\-])")
 
 
 def versions_from_play_html(text: str) -> tuple[str, ...]:

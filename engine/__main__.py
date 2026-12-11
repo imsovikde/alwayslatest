@@ -257,7 +257,18 @@ def cmd_notes(args: argparse.Namespace) -> int:
         artifacts = load_json(Path(args.assets))
         if artifacts is None:
             print(f"no artifact manifest at {args.assets}; rendering without size and hash")
-    body = render_release_notes(payload, artifacts=artifacts)
+
+    existing = None
+    if getattr(args, "existing", None):
+        raw = load_json(Path(args.existing))
+        if isinstance(raw, dict):
+            existing = raw.get("assets") or []
+        elif isinstance(raw, list):
+            existing = raw
+        if not existing:
+            print(f"no existing release assets at {args.existing}")
+
+    body = render_release_notes(payload, artifacts=artifacts, existing=existing)
     Path(args.out).write_text(body, encoding="utf-8")
     print(
         f"wrote {args.out} ({len(body)} bytes, {len(payload.get('apps', []))} apps, "
@@ -437,6 +448,12 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="JSON list of attached APKs ({app,name,size_bytes,sha256}); without it the "
         "body can only describe what was resolved, not what was built",
+    )
+    notes.add_argument(
+        "--existing",
+        default=None,
+        help="JSON list of assets the release already holds; without it a run that "
+        "rebuilds nothing renders as though the release were empty",
     )
     notes.set_defaults(func=cmd_notes)
 

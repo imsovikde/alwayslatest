@@ -154,7 +154,7 @@ def test_matrix_and_notes_run_off_the_same_payload(monkeypatch, tmp_path) -> Non
     assert cli.main(["notes", "--in", str(source), "--out", str(notes)]) == 0
     body = notes.read_text(encoding="utf-8")
     assert "21.49.127" in body
-    assert "## Attached in this release" in body
+    assert "## Attached in this run" in body
 
     # With an artifact present the body must state the mode and the bundle's
     # own ceiling, so "forced" is visible and not just claimed.

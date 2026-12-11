@@ -45,11 +45,16 @@ __all__ = [
 
 DEFAULT_BUNDLE_REPO = "MorpheApp/morphe-patches"
 
-_VERSION_LINE = re.compile(r"^\s*(\d{1,5}(?:\.\d{1,5}){1,4})(?=\s*(?:\(|\[|-|$))")
+#: A version component can be a build number: Google Maps ships
+#: ``26.49.00.1032234246`` and Gboard ``18.8.3.1022711984``. The first
+#: component is bounded at five digits so a bare versionCode
+#: (``7078272282``) is not mistaken for a version; later components are
+#: allowed ten, because that is where the build number lives.
+_VERSION_LINE = re.compile(r"^\s*(\d{1,5}(?:\.\d{1,10}){1,4})(?=\s*(?:\(|\[|-|$))")
 #: `list-patches --with-versions` prints each accepted version alone on an
 #: indented line. Matching the whole line stops a version quoted inside a
 #: description ("works with Reddit 2026.40.0 and newer") from counting.
-_VERSION_ONLY = re.compile(r"^\s+(\d{1,5}(?:\.\d{1,5}){1,4})\s*$")
+_VERSION_ONLY = re.compile(r"^\s+(\d{1,5}(?:\.\d{1,10}){1,4})\s*$")
 
 
 def _gh_token() -> str | None:

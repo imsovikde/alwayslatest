@@ -233,6 +233,13 @@ def run_build(app_name: str, source: str, arch: str = "universal", report: dict 
     if target_override:
         logging.info(f"[alwayslatest] engine target: {target_override}")
         supported_versions = [target_override]
+        if getenv("ALWAYSLATEST_FORCE") == "1":
+            # The resolved version can be more specific than any mirror indexes
+            # (APKPure names Google Maps "26.49.00.1032234246"), and asking for
+            # that exact string can miss. The newest release is the goal either
+            # way, so a "latest" attempt is appended; the monotonic guard below
+            # still refuses anything older than what is published.
+            supported_versions.append(None)
     if not allow_downgrade and len(supported_versions) > 1:
         logging.info(
             "[alwayslatest] downgrade disabled: only the newest supported "

@@ -87,6 +87,24 @@ def test_a_missing_outcome_demotes_a_planned_build_to_failed() -> None:
     assert any("no outcome" in n for n in reddit["notes"])
 
 
+def test_a_build_older_than_the_public_release_is_published_as_a_gap() -> None:
+    """A job can exit 0 and still produce the wrong version.
+
+    The download step retries "latest" when the exact version string is not
+    indexed, so a mirror can serve an older build. Reporting that as BUILD with
+    behind 0 is the original lie in a new place.
+    """
+    payload = apply_outcomes(
+        _payload(),
+        [{"app": "youtube", "status": "BUILD", "version": "21.35.448", "mode": "forced"}],
+    )
+    row = next(r for r in payload["apps"] if r["app"] == "youtube")
+    assert row["status"] == STATUS_PATCH_GAP
+    assert row["built_version"] == "21.35.448"
+    assert row["behind"] == "minor+14"
+    assert any("older than the public release" in n for n in row["notes"])
+
+
 def test_counts_follow_the_merged_rows() -> None:
     payload = apply_outcomes(
         _payload(),
