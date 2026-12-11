@@ -106,7 +106,7 @@ def run_github_api(endpoint: str, timeout: int = 60) -> Optional[Any]:
     url = f"https://api.github.com/{clean_endpoint}"
     headers = {
         "Accept": "application/vnd.github+json",
-        "User-Agent": "Morphe-AutoBuilds/1.0"
+        "User-Agent": "alwayslatest/1.0"
     }
     if GITHUB_TOKEN:
         headers["Authorization"] = f"Bearer {GITHUB_TOKEN}"
@@ -601,7 +601,7 @@ def _get_repo_owner_name() -> Optional[Tuple[str, str]]:
     except Exception:
         pass
         
-    return ("yashrajrocxx", "Mophe-AutoBuilds")
+    return ("imsovikde", "alwayslatest")
 
 
 def fetch_existing_manifest() -> Optional[dict]:

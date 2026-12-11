@@ -126,7 +126,7 @@ export function AppCard({ appName, appEntries, isRecentlyUpdated, manifestUpdate
             if (!entry.apk) return null;
             const isUniversal = (entry.arch || '').toLowerCase().includes('universal');
             const archLabel = isUniversal ? 'Universal' : (entry.arch || 'arm64-v8a');
-            const apkUrl = `https://github.com/yashrajrocxx/Mophe-AutoBuilds/releases/latest/download/${entry.apk}`;
+            const apkUrl = `https://github.com/imsovikde/alwayslatest/releases/latest/download/${entry.apk}`;
             const obtainiumUrl = entry.obtainium_url;
 
             return (

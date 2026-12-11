@@ -1,0 +1,26 @@
+alwayslatest
+============
+
+This product includes software developed as Morphe-AutoBuilds
+(https://github.com/yashrajrocxx/Mophe-AutoBuilds), distributed under the
+GNU General Public License version 3.
+
+Imported at commit 5ea78afd2cf845fa4c4a100a88861e14f554070c on 2026-12-11.
+
+The version-selection, freshness-audit, and release-note layers in engine/ are
+original to this repository. The mirror scrapers in src/, the patch-source
+descriptors in sources/, and the per-app patch selections in patches/ are
+inherited.
+
+Third-party components
+----------------------
+
+Morphe CLI and the patch bundles it consumes are the work of their respective
+authors and carry their own licences. This repository does not redistribute
+them in source form; they are fetched at build time.
+
+Patch bundle sources referenced by sources/*.json:
+  MorpheApp, hoo-dles, k4z3x0r, SysAdminDoc, legendsciber, piko-newx,
+  heval99, venus, noam, jasonwu, rookie, rushiranpise, paresh, hushfeed,
+  hushthreads, hushpinterest, hushtelegram, miguel-morphe-patches,
+  spicetify-morphe-patches, oyasumi-patches, prathxm-patches, kveld9.

@@ -1,16 +1,24 @@
 __pycache__/
+*.pyc
 NUL
+
+# Artifacts that must never be committed
 *.apk
 *.jar
 *.mpp
+*.jks
+*.keystore
+keystore/
+release.jks
+.env
+tools/
 morphe-data/
 local_logs/
 *.log
-# PlaystoreDownloader temp split folders
 playstore_splits_*/
-.env
 venv/
 .venv/
+.pytest_cache/
 
 # Root-only local build / planning artifacts
 /build_matrix.json
@@ -21,7 +29,6 @@ venv/
 /release_assets.txt
 /current_assets.txt
 /keep_apks.txt
-# Build and release artifacts
 /build_records/
 /build_report.json
 bin/
@@ -30,8 +37,6 @@ SHA256SUMS.txt
 patches-*.cdx.json
 release-receipt-*.json
 
-# AI & Agent configurations
-AGENTS.md
-GEMINI.md
+# Agent configuration is source, not a build output. It is committed on purpose:
+# AGENTS.md and CLAUDE.md are the working contract for this repository.
 .agent/
-

@@ -22,8 +22,8 @@ if sys.stdout and hasattr(sys.stdout, "reconfigure"):
     except Exception:
         pass
 
-DEFAULT_REPO = "yashrajrocxx/Mophe-AutoBuilds"
-DEFAULT_AUTHOR = "yashrajrocxx"
+DEFAULT_REPO = "imsovikde/alwayslatest"
+DEFAULT_AUTHOR = "imsovikde"
 
 NAME_MAP = {
     "youtube":          "YouTube",
