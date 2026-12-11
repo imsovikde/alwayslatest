@@ -9,6 +9,8 @@ from pathlib import Path
 __all__ = ["CatalogEntry", "load_catalog", "bundle_repo_for", "ROOT", "PRIORITY_APPS"]
 
 ROOT = Path(__file__).resolve().parent.parent
+#: The old three-app shortlist. Kept only so `doctor --quick` has a meaning;
+#: every default path now walks the whole catalogue.
 PRIORITY_APPS = ("youtube", "youtube-music", "duolingo")
 
 _MIRROR_DIRS = ("direct", "playstore", "apkmirror", "uptodown", "apkpure", "apkcombo", "aptoide", "github")
@@ -47,7 +49,7 @@ def _package_for(app: str, root: Path) -> tuple[str | None, str | None, str | No
 
 
 def bundle_repo_for(source: str, root: Path | None = None) -> str | None:
-    """Which GitHub repository supplies the patch bundle for this source.
+    """Which repository supplies the patch bundle for this source.
 
     ``sources/<source>.json`` is a list whose first element names the source and
     whose remaining elements are repository references. One of those is the CLI
@@ -57,21 +59,29 @@ def bundle_repo_for(source: str, root: Path | None = None) -> str | None:
     Duolingo is the case that exposes this: it builds from ``hoodles``
     (``hoo-dles/morphe-patches``), not from ``MorpheApp/morphe-patches``. Asking
     the wrong repository for a ceiling produces a confident wrong answer.
+
+    sdmaidse is the second case: its bundle lives on **GitLab**, described by
+    ``project`` rather than ``user``/``repo``. Returning ``None`` for it left one
+    catalogue app permanently FAILED, so non-GitHub providers are returned as a
+    ``provider:reference`` string the ceiling reader knows how to hand to the
+    patcher.
     """
     root = root or ROOT
     payload = _read_json(root / "sources" / f"{source}.json")
     if not isinstance(payload, list):
         return None
     for ref in payload:
-        if not isinstance(ref, dict) or "repo" not in ref:
+        if not isinstance(ref, dict):
             continue
-        repo = ref["repo"]
-        user = ref.get("user")
-        if "cli" in repo.lower():
+        provider = (ref.get("provider") or "github").lower()
+        if "cli" in str(ref.get("repo", "")).lower():
             continue
-        if user:
-            return f"{user}/{repo}"
-        return repo
+        if provider == "github" and ref.get("repo"):
+            repo = ref["repo"]
+            user = ref.get("user")
+            return f"{user}/{repo}" if user else repo
+        if provider in ("gitlab", "codeberg") and ref.get("project"):
+            return f"{provider}:{ref['project']}"
     return None
 
 

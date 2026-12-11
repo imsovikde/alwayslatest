@@ -45,8 +45,11 @@ __all__ = [
 
 DEFAULT_BUNDLE_REPO = "MorpheApp/morphe-patches"
 
-_VERSION_LINE = re.compile(r"^\s*(\d{1,3}\.\d{1,3}\.\d{1,5})\s*(?:\(|$)")
-_ANY_VERSION = re.compile(r"\b(\d{1,3}\.\d{1,3}\.\d{1,5})\b")
+_VERSION_LINE = re.compile(r"^\s*(\d{1,5}(?:\.\d{1,5}){1,4})(?=\s*(?:\(|\[|-|$))")
+#: `list-patches --with-versions` prints each accepted version alone on an
+#: indented line. Matching the whole line stops a version quoted inside a
+#: description ("works with Reddit 2026.40.0 and newer") from counting.
+_VERSION_ONLY = re.compile(r"^\s+(\d{1,5}(?:\.\d{1,5}){1,4})\s*$")
 
 
 def _gh_token() -> str | None:
@@ -79,8 +82,18 @@ def list_releases(repo: str = DEFAULT_BUNDLE_REPO, limit: int = 20) -> list[dict
     return _api_get(f"https://api.github.com/repos/{repo}/releases?per_page={limit}")
 
 
-def download_bundle(url: str, destination: Path, timeout: int = 120) -> tuple[Path, str]:
-    """Download a bundle and return (path, sha256)."""
+def download_bundle(
+    url: str, destination: Path, timeout: int = 120, attempts: int = 3
+) -> tuple[Path, str]:
+    """Download a bundle and return (path, sha256).
+
+    A truncated response raises ``IncompleteRead`` mid-stream. That is a
+    transient network event, not a fact about the bundle, but treating it as
+    fatal removed Instagram from an entire run. Each attempt writes to its own
+    ``.part`` file and is renamed into place only after a complete read, so a
+    half-written bundle can never be mistaken for a cached one.
+    """
+    import time
     import urllib.request
 
     destination.parent.mkdir(parents=True, exist_ok=True)
@@ -88,16 +101,30 @@ def download_bundle(url: str, destination: Path, timeout: int = 120) -> tuple[Pa
     token = _gh_token()
     if token:
         headers["Authorization"] = f"Bearer {token}"
-    request = urllib.request.Request(url, headers=headers)
-    digest = hashlib.sha256()
-    with urllib.request.urlopen(request, timeout=timeout) as response, destination.open("wb") as handle:
-        while True:
-            chunk = response.read(1 << 20)
-            if not chunk:
-                break
-            digest.update(chunk)
-            handle.write(chunk)
-    return destination, digest.hexdigest()
+
+    last: Exception | None = None
+    for attempt in range(1, attempts + 1):
+        partial = destination.with_name(f"{destination.name}.part{attempt}")
+        digest = hashlib.sha256()
+        try:
+            request = urllib.request.Request(url, headers=headers)
+            with urllib.request.urlopen(request, timeout=timeout) as response, partial.open("wb") as handle:
+                while True:
+                    chunk = response.read(1 << 20)
+                    if not chunk:
+                        break
+                    digest.update(chunk)
+                    handle.write(chunk)
+            if partial.stat().st_size == 0:
+                raise IOError("empty body")
+            partial.replace(destination)
+            return destination, digest.hexdigest()
+        except Exception as exc:  # transient read error, timeout, or disk
+            last = exc
+            partial.unlink(missing_ok=True)
+            if attempt < attempts:
+                time.sleep(2 * attempt)
+    raise IOError(f"download failed after {attempts} attempts: {last}") from last
 
 
 def find_cli(root: Path | None = None) -> Path | None:
@@ -175,9 +202,10 @@ def _java_major(output: str) -> int | None:
 def run_list_versions(
     java: str,
     cli: Path,
-    bundle: Path,
+    bundle: Path | str,
     package: str,
     timeout: int = 300,
+    prerelease: bool = False,
 ) -> tuple[str, int]:
     command = [
         java,
@@ -189,6 +217,8 @@ def run_list_versions(
         "--patches",
         str(bundle),
     ]
+    if prerelease:
+        command.append("--prerelease")
     result = subprocess.run(command, capture_output=True, text=True, timeout=timeout, errors="replace")
     return (result.stdout or "") + (result.stderr or ""), result.returncode
 
@@ -196,9 +226,10 @@ def run_list_versions(
 def run_list_patches(
     java: str,
     cli: Path,
-    bundle: Path,
+    bundle: Path | str,
     package: str,
     timeout: int = 300,
+    prerelease: bool = False,
 ) -> tuple[str, int]:
     command = [
         java,
@@ -212,22 +243,108 @@ def run_list_patches(
         "--patches",
         str(bundle),
     ]
+    if prerelease:
+        command.append("--prerelease")
     result = subprocess.run(command, capture_output=True, text=True, timeout=timeout, errors="replace")
     return (result.stdout or "") + (result.stderr or ""), result.returncode
 
 
 def ceiling_from_outputs(list_versions_output: str, list_patches_output: str = "") -> tuple[str, ...]:
-    """Merge both CLI outputs into one newest-first version tuple."""
+    """Merge both CLI outputs into one newest-first version tuple.
+
+    The two commands format differently and the difference matters:
+
+    ``list-versions`` prints ``<version> (N patches)``, sometimes with a
+    ``[versionCodes: ...]`` block for a multi-ABI release.
+
+    ``list-patches --with-versions`` prints a bare indented version under each
+    "Compatible versions:" heading.
+
+    Both were originally parsed with three-segment, three-digit-major patterns,
+    which silently rejected real releases: Reddit's ``2026.40.0`` (four-digit
+    year) and Instagram's ``457.0.0.55.73`` (five segments). The ceiling came
+    back empty and the app was reported as unbuildable when its bundle was
+    perfectly healthy.
+    """
     versions: set[str] = set()
     for line in list_versions_output.splitlines():
         match = _VERSION_LINE.match(line)
         if match:
             versions.add(match.group(1))
-    for match in _ANY_VERSION.finditer(list_patches_output):
-        candidate = match.group(1)
-        if 1 <= int(candidate.split(".")[0]) <= 60:
-            versions.add(candidate)
+    for line in list_patches_output.splitlines():
+        match = _VERSION_ONLY.match(line)
+        if match:
+            versions.add(match.group(1))
     return tuple(sorted(versions, key=v.parse, reverse=True))
+
+
+def _repo_ref(repo: str) -> str | None:
+    """Turn a provider-prefixed reference into something the patcher accepts.
+
+    ``morphe list-versions --patches`` takes a .mpp file, a directory, or a
+    GitHub/GitLab/Codeberg *repository URL*, and can fetch the bundle itself.
+    That is the only sane path for a source whose releases are not on GitHub,
+    because re-implementing each provider's release-asset JSON is how a
+    catalogue app ends up permanently FAILED.
+    """
+    if repo.startswith("gitlab:"):
+        return f"https://gitlab.com/{repo.split(':', 1)[1]}"
+    if repo.startswith("codeberg:"):
+        return f"https://codeberg.org/{repo.split(':', 1)[1]}"
+    if repo.startswith(("http://", "https://")):
+        return repo
+    return None
+
+
+def _resolve_url_ceiling(
+    package: str,
+    *,
+    ref: str,
+    repo: str,
+    java: str,
+    cli: Path,
+    channels: tuple[str, ...],
+    timeout: int = 600,
+) -> Ceiling:
+    best: Ceiling | None = None
+    errors: list[str] = []
+    for channel in channels:
+        prerelease = channel == "dev"
+        try:
+            versions_output, _ = run_list_versions(
+                java, cli, ref, package, timeout=timeout, prerelease=prerelease
+            )
+            patches_output, _ = run_list_patches(
+                java, cli, ref, package, timeout=timeout, prerelease=prerelease
+            )
+        except subprocess.SubprocessError as exc:
+            errors.append(f"{channel}: CLI failed: {exc}")
+            continue
+        merged = ceiling_from_outputs(versions_output, patches_output)
+        if not merged:
+            errors.append(f"{channel}: CLI returned no versions")
+            continue
+        bundle = Bundle(
+            source=repo,
+            channel=channel,
+            tag=f"{ref}@{channel}",
+            url=ref,
+            sha256="",
+            path=ref,
+        )
+        ceiling = Ceiling(bundle=bundle, versions=merged, raw_excerpt=versions_output[-1500:])
+        if best is None or v.gt(ceiling.max_version, best.max_version):
+            best = ceiling
+
+    if best is None:
+        return Ceiling(bundle=None, error="; ".join(errors) or f"no usable bundle at {ref}")
+    if errors:
+        best = Ceiling(
+            bundle=best.bundle,
+            versions=best.versions,
+            raw_excerpt=best.raw_excerpt + "\n[channel errors] " + "; ".join(errors),
+        )
+    return best
 
 
 def resolve_ceiling(
@@ -253,6 +370,12 @@ def resolve_ceiling(
 
     cache_dir = cache_dir or Path(tempfile.gettempdir()) / "alwayslatest" / "bundles"
     cache_dir.mkdir(parents=True, exist_ok=True)
+
+    ref = _repo_ref(repo)
+    if ref is not None:
+        return _resolve_url_ceiling(
+            package, ref=ref, repo=repo, java=java, cli=Path(cli), channels=channels
+        )
 
     try:
         releases = list_releases(repo)

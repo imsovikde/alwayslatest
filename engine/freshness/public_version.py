@@ -53,7 +53,14 @@ APKPURE_HEADERS = {
     "Accept-Encoding": "gzip",
 }
 
-_VERSION_RE = re.compile(rb"(\d{1,3})\.(\d{1,3})\.(\d{1,5})")
+#: Version-shaped runs in the protobuf. Two details matter:
+#:
+#: * up to five segments, because Facebook ships ``589.0.0.103.55`` and
+#:   Instagram ``457.0.0.55.73`` — a three-segment pattern matched neither;
+#: * the boundaries exclude a neighbouring digit or dot, because a
+#:   three-segment pattern without them started one character into
+#:   ``2026.49.0`` and produced ``026.49.0``, which then compared as major 26.
+_VERSION_RE = re.compile(rb"(?<![\d.])(\d{1,4}(?:\.\d{1,4}){1,4})(?![\d.])")
 
 DEFAULT_SOURCES = ("apkpure_api", "aptoide_api", "playstore_html")
 
@@ -79,8 +86,14 @@ def _plausible(version: str) -> bool:
 
     A Play client version such as ``24.04.47.09`` and a Chromium version such
     as ``131.0.0.0`` both look like versions and neither is a YouTube version.
-    The bounds are wide enough for every app in the catalogue and narrow enough
-    to drop those.
+
+    The major bound is 0–9999 on purpose. An earlier version of this function
+    capped the major at 60, which is true for YouTube and false for a large
+    part of the catalogue: Reddit ships ``2026.40.0`` (a year), Instagram and
+    Threads ship ``457.x``, Facebook ``589.x``, Oddmar ``0.111``. Those apps
+    were reported as "public version unresolved" while their releases were
+    perfectly visible, so the bound is now "any plausible four-digit major"
+    rather than a YouTube-shaped guess.
     """
     try:
         parts = v.parse(version)
@@ -88,8 +101,7 @@ def _plausible(version: str) -> bool:
         return False
     if not parts:
         return False
-    major = parts[0]
-    if not (1 <= major <= 60):
+    if not (0 <= parts[0] <= 9999):
         return False
     if any(p > 100_000_000 for p in parts):
         return False
@@ -120,7 +132,7 @@ def resolve_apkpure(package: str, timeout: int = 45) -> SourceProbe:
 
     found = []
     for match in _VERSION_RE.finditer(body):
-        candidate = ".".join(part.decode() for part in match.groups())
+        candidate = match.group(1).decode()
         if _plausible(candidate):
             found.append(candidate)
     if not found:
@@ -163,39 +175,64 @@ def resolve_aptoide(package: str, timeout: int = 30) -> SourceProbe:
     return SourceProbe(name=name, url=url, status=status, error="record carried no usable version")
 
 
+_PLAY_LOCALES = ("hl=en&gl=US", "hl=en_IN&gl=IN")
+_PLAY_QUOTED = re.compile(r'"(\d{1,4}(?:\.\d{1,4}){2,4})"')
+
+
+def versions_from_play_html(text: str) -> tuple[str, ...]:
+    """Every quoted version-with-three-or-more-segments in a Play details page.
+
+    Split out from the network call so the extraction rule can be tested
+    against a captured page without a live request.
+    """
+    return tuple(
+        candidate
+        for candidate in (m.group(1) for m in _PLAY_QUOTED.finditer(text))
+        if _plausible(candidate)
+    )
+
+
 def resolve_playstore(package: str, timeout: int = 30) -> SourceProbe:
     """Best effort against the Play details page.
 
-    The page is client-rendered, so this usually returns nothing. It is
-    attempted anyway because a hit here is the strongest possible signal.
+    The page is client-rendered, so the old ``[[["version"]]]`` shape is gone.
+    What remains is the version *quoted* in the embedded data blob, alongside
+    the app's version history. Two details cost real apps their resolution:
+
+    * ``hl=en_IN&gl=IN`` returns **404** for some packages while
+      ``hl=en&gl=US`` returns the page, so the locale is now tried in order;
+    * ratings ("4.7") and the minimum Android version ("7.0") are quoted too,
+      so only strings with three or more segments count.
+
+    The highest such string is returned. It is an upper bound on what is
+    published, and the other sources corroborate it.
     """
-    url = f"https://play.google.com/store/apps/details?id={package}&hl=en_IN&gl=IN"
     name = "playstore_html"
-    try:
-        status, body = _fetch(url, {"Accept-Language": "en-IN,en;q=0.9"}, timeout)
-    except ConnectionError as exc:
-        return SourceProbe(name=name, url=url, status=None, error=str(exc))
+    url = ""
+    status = None
+    body = b""
+    for locale in _PLAY_LOCALES:
+        url = f"https://play.google.com/store/apps/details?id={package}&{locale}"
+        try:
+            status, body = _fetch(url, {"Accept-Language": "en-US,en;q=0.9"}, timeout)
+        except ConnectionError as exc:
+            return SourceProbe(name=name, url=url, status=None, error=str(exc))
+        if status == 200 and body:
+            break
 
     if status != 200 or not body:
         return SourceProbe(name=name, url=url, status=status, error="empty or non-200 response")
 
     text = body.decode("utf-8", "replace")
-    # google-play-scraper reads the same shape: the version lands in the
-    # details blob as [[["<version>"]]]. Fall back to nothing rather than to a
-    # guess.
-    match = re.search(r'\[\[\["(\d{1,3}\.\d{1,3}\.\d{1,5})"\]\]\]', text)
-    if not match:
+    found = versions_from_play_html(text)
+    if not found:
         return SourceProbe(
             name=name,
             url=url,
             status=status,
-            error="page rendered without a server-side version (client-rendered)",
+            error="page carried no quoted version (client-rendered)",
         )
-
-    candidate = match.group(1)
-    if not _plausible(candidate):
-        return SourceProbe(name=name, url=url, status=status, error="version outside plausible bounds")
-    return SourceProbe(name=name, url=url, status=status, version=candidate)
+    return SourceProbe(name=name, url=url, status=status, version=v.max_version(found))
 
 
 _RESOLVERS = {

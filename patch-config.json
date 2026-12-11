@@ -83,6 +83,34 @@
     {
       "app_name": "google-maps",
       "source": "kazexor-patches"
+    },
+    {
+      "app_name": "1-1-1-1",
+      "source": "rushiranpise"
+    },
+    {
+      "app_name": "adm",
+      "source": "oyasumi-patches"
+    },
+    {
+      "app_name": "facebook",
+      "source": "hushfacebook"
+    },
+    {
+      "app_name": "netflix",
+      "source": "kazexor-patches"
+    },
+    {
+      "app_name": "red-ball-4",
+      "source": "morphe-patches"
+    },
+    {
+      "app_name": "spotify",
+      "source": "spicetify-morphe-patches"
+    },
+    {
+      "app_name": "tiktok",
+      "source": "hushfeed"
     }
   ]
 }

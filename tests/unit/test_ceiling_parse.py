@@ -1,0 +1,79 @@
+"""Parsing the patcher's two version listings.
+
+These strings are copied from real runs of ``morphe-cli 2.6.3``, not invented.
+The parser used to accept only ``x.y.z`` with a major of at most three digits,
+and Reddit/Instagram therefore looked unbuildable while their bundles were
+fine. Every case below is a release that was silently dropped.
+"""
+
+from __future__ import annotations
+
+from engine.freshness.patch_ceiling import ceiling_from_outputs
+
+# `list-versions` for com.reddit.frontpage with morphe-patches 2.5.0
+REDDIT_LIST_VERSIONS = """
+INFO: Morphe data root: /tmp/morphe-data (JAR-adjacent)
+INFO: Package name: com.reddit.frontpage
+Most common compatible versions:
+\t2026.40.0 (82 patches)
+\t2026.37.0 (82 patches)
+\t2026.24.0 (82 patches)
+\t2026.10.0 (82 patches)
+\t2024.02.0 (1 patch)
+"""
+
+# `list-versions` for com.instagram.android with the HushGram bundle
+INSTAGRAM_LIST_VERSIONS = """
+INFO: Morphe data root: /tmp/morphe-data (JAR-adjacent)
+INFO: Package name: com.instagram.android
+Most common compatible versions:
+\t457.0.0.55.73 [versionCodes: ARM64_V8A=386314341, ARMEABI_V7A=386314340] (211 patches)
+"""
+
+# `list-patches --with-packages --with-versions`, tail of a real run
+LIST_PATCHES_TAIL = """
+Index: 155
+Name: Permanently disable NSFW content
+Description: Adds an option to permanently disable NSFW content and NSFW search results. This patch works with Reddit 2026.40.0 and newer.
+Enabled: true
+Compatible packages:
+\tPackage name: com.reddit.frontpage
+\tCompatible versions:
+\t\t2026.40.0
+\t\t2026.37.0
+\t\t2026.24.0
+\t\t2026.10.0
+"""
+
+
+def test_a_four_digit_year_major_is_a_version() -> None:
+    """Reddit ships 2026.40.0; a {1,3}-digit major rejects every release of it."""
+    versions = ceiling_from_outputs(REDDIT_LIST_VERSIONS)
+    assert versions[0] == "2026.40.0"
+    assert "2024.02.0" in versions
+
+
+def test_a_five_segment_version_is_a_version() -> None:
+    """Instagram ships 457.0.0.55.73 with a versionCodes block after it."""
+    versions = ceiling_from_outputs(INSTAGRAM_LIST_VERSIONS)
+    assert versions == ("457.0.0.55.73",)
+
+
+def test_versions_are_listed_newest_first_with_numeric_ordering() -> None:
+    versions = ceiling_from_outputs(REDDIT_LIST_VERSIONS)
+    assert list(versions) == ["2026.40.0", "2026.37.0", "2026.24.0", "2026.10.0", "2024.02.0"]
+
+
+def test_the_second_listing_rescues_a_version_the_first_one_missed() -> None:
+    versions = ceiling_from_outputs("", LIST_PATCHES_TAIL)
+    assert "2026.40.0" in versions
+
+
+def test_a_version_quoted_inside_a_description_is_not_counted() -> None:
+    """'works with Reddit 2026.40.0 and newer' must not add 21.35.448-style noise."""
+    assert ceiling_from_outputs("", "Description: works with Reddit 2026.40.0 and newer") == ()
+
+
+def test_no_output_means_no_versions() -> None:
+    assert ceiling_from_outputs("") == ()
+    assert ceiling_from_outputs("INFO: Package name: com.example\n") == ()
