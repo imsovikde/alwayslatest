@@ -1,0 +1,54 @@
+"""Superseded-asset pruning. The 717 MB defect, in a test."""
+
+from __future__ import annotations
+
+from engine.publish.assets import asset_identity, plan_prune
+
+
+def test_identity_of_a_real_asset() -> None:
+    assert asset_identity("youtube-universal-morphe-v21.35.448.apk") == ("youtube", "universal")
+    assert asset_identity("youtube-music-arm64-v8a-morphe-v9.35.54.apk") == ("youtube-music", "arm64-v8a")
+    assert asset_identity("chess-arm64-v8a-noam-v4.10.29-googleplay.apk") == ("chess", "arm64-v8a")
+
+
+def test_singletons_have_no_identity() -> None:
+    for name in ("freshness.json", "manifest.json", "obtainium.json", "downloads.html", "build_report.json"):
+        assert asset_identity(name) is None
+
+
+def test_old_version_is_deleted_new_one_is_not() -> None:
+    existing = [
+        "chess-arm64-v8a-noam-v4.10.18-googleplay.apk",
+        "chess-arm64-v8a-noam-v4.10.29-googleplay.apk",
+        "gboard-arm64-v8a-jasonwu-v18.5.4.993608717-release.apk",
+        "freshness.json",
+    ]
+    incoming = [
+        "chess-arm64-v8a-noam-v4.10.29-googleplay.apk",
+        "gboard-arm64-v8a-jasonwu-v18.8.3.1022711984-release.apk",
+    ]
+    assert plan_prune(existing, incoming) == [
+        "chess-arm64-v8a-noam-v4.10.18-googleplay.apk",
+        "gboard-arm64-v8a-jasonwu-v18.5.4.993608717-release.apk",
+    ]
+
+
+def test_other_apps_are_never_touched() -> None:
+    existing = ["reddit-arm64-v8a-morphe-v2026.40.0.apk", "twitter-arm64-v8a-piko-v12.39.0-prod.01.apk"]
+    incoming = ["youtube-universal-morphe-v21.35.448.apk"]
+    assert plan_prune(existing, incoming) == []
+
+
+def test_unknown_filenames_are_left_alone() -> None:
+    existing = ["something-we-do-not-understand.bin", "freshness.json"]
+    assert plan_prune(existing, ["youtube-universal-morphe-v21.35.448.apk"]) == []
+
+
+def test_three_versions_of_the_same_app_collapse_to_one() -> None:
+    existing = [
+        "twitter-arm64-v8a-piko-newx-patches-v12.39.0-prod.01.apk",
+        "twitter-arm64-v8a-piko-newx-patches-v12.40.1-prod.01.apk",
+        "twitter-arm64-v8a-piko-newx-patches-v12.41.0-prod.01.apk",
+    ]
+    incoming = ["twitter-arm64-v8a-piko-newx-patches-v12.42.0-prod.01.apk"]
+    assert len(plan_prune(existing, incoming)) == 3
