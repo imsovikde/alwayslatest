@@ -149,28 +149,36 @@ jobs:
           mkdir -p dist
           aapt=$(find "$ANDROID_HOME/build-tools" -name aapt2 -type f | sort | tail -1)
           signer=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort | tail -1)
+          echo "aapt2     ${aapt:-MISSING}"
+          echo "apksigner ${signer:-MISSING}"
+          if [ -z "$signer" ] || [ -z "$aapt" ]; then
+            echo "::error::Android build-tools not found under $ANDROID_HOME"
+            exit 1
+          fi
 
-          for apk in *.apk; do
+          apks=( *.apk )
+          echo "candidates: ${apks[*]:-none}"
+
+          for apk in "${apks[@]}"; do
             case "$apk" in
               *-aligned.apk) echo "skip intermediate: $apk"; continue ;;
             esac
-            if ! "$signer" verify "$apk" >/dev/null 2>&1; then
-              echo "::warning::$apk is unsigned; signing with the configured key"
-              "$signer" sign --ks release.jks \
-                --ks-pass "pass:${{ secrets.SIGNING_STORE_PASS }}" \
-                --key-pass "pass:${{ secrets.SIGNING_KEY_PASS }}" \
-                --ks-key-alias "${{ secrets.SIGNING_KEY_ALIAS }}" "$apk" || true
-            fi
             echo "::group::$apk"
-            "$aapt" dump badging "$apk" | grep -E '^package:|^application-label:'
-            "$signer" verify --print-certs "$apk" | grep -E 'Signer #1 certificate (DN|SHA-256)'
+            # `|| true` on every reader: these steps describe the file, they
+            # do not decide whether the build passed. Under `bash -e` a grep
+            # that finds nothing kills the job, which is what happened when
+            # apksigner printed the certificate block in an unexpected shape.
+            "$aapt" dump badging "$apk" 2>&1 | grep -E '^package:|^application-label:' || true
             sha256sum "$apk"
-            echo "::endgroup::"
-            if "$signer" verify "$apk" >/dev/null 2>&1; then
+            if "$signer" verify --print-certs "$apk" > certs.txt 2>&1; then
+              grep -E 'Signer #1 certificate' certs.txt || cat certs.txt
               cp "$apk" dist/
+              echo "verified and staged: $apk"
             else
               echo "::error::$apk does not verify; refusing to publish it"
+              cat certs.txt
             fi
+            echo "::endgroup::"
           done
 
           count=$(ls -1 dist/*.apk 2>/dev/null | wc -l)
