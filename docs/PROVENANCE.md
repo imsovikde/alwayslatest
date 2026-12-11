@@ -31,6 +31,13 @@ per-app patch selections in `patches/`, and the storefront in `pages/` are
 inherited logic. Where this repository disagrees with them, the disagreement is
 recorded in `docs/GAP-ANALYSIS.md` rather than silently rewritten.
 
+`pages/` is not deployed by anything. The four inherited workflows were
+replaced by `build.yml` and `tests.yml`, so the Vite storefront has no build or
+publish job and its `pages/public/manifest.json` is a frozen copy of the
+imported release index — it names `duolingo-arm64-v8a-hoodles-v6.98.4.apk`,
+which is not attached to this repository's release. `freshness.json` and the
+release body are the authoritative record here, not that file.
+
 ## Licence obligation, stated plainly
 
 The upstream is GPL-3.0. A repo can be yours — your account, your CI, your

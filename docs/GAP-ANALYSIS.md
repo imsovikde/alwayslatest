@@ -1,4 +1,4 @@
-﻿# Gap analysis
+# Gap analysis
 
 Eight defects found in the imported tree. Each row names a behaviour that can
 be observed, the fix, and the test or command that proves the fix. No row says

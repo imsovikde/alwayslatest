@@ -10,7 +10,11 @@
 3. verifies each built artifact inside the artifact (manifest version, signer);
 4. updates the single `latest` release in place: upload new, rewrite notes,
    delete superseded;
-5. fails the run if any app is `REGRESSION` or `FAILED`.
+5. fails the run if any app is `REGRESSION`.
+
+A `FAILED` app does not fail the run. It is a fact about the world — a blocked
+bundle, a dead mirror — and the release page states it. `python -m engine
+freshness --strict` is the opt-in that makes it fatal.
 
 A run where nothing needs building still refreshes `freshness.json`, so the
 release page shows liveness rather than silence.

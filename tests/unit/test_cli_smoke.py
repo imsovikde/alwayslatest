@@ -114,6 +114,53 @@ def test_matrix_and_notes_run_off_the_same_payload(monkeypatch, tmp_path) -> Non
     assert "21.49.127" in body and "21.35.448" in body
 
 
+def test_a_regression_never_enters_the_build_matrix(monkeypatch, tmp_path) -> None:
+    """Publish only from should_publish. A blocked app must not be rebuilt."""
+    from engine.freshness import to_json
+
+    payload = to_json(
+        [
+            fm.FreshnessRecord(
+                app="youtube",
+                package="com.google.android.youtube",
+                arch="universal",
+                status=fm.STATUS_REGRESSION,
+                public={"version": "21.49.127"},
+                ceiling={"max_version": "20.10.40"},
+                built_version="21.35.448",
+                behind="major+1",
+            ),
+            fm.FreshnessRecord(
+                app="duolingo",
+                package="com.duolingo",
+                arch="arm64-v8a",
+                status=fm.STATUS_FAILED,
+                public={"version": "6.108.3"},
+                ceiling={},
+            ),
+            fm.FreshnessRecord(
+                app="reddit",
+                package="com.reddit.frontpage",
+                arch="universal",
+                status=fm.STATUS_BUILD,
+                public={"version": "2026.41.0"},
+                ceiling={"max_version": "2026.41.0"},
+                built_version="2026.41.0",
+            ),
+        ],
+        generated_at="2026-12-11T00:00:00Z",
+    )
+    source = tmp_path / "freshness.json"
+    source.write_text(json.dumps(payload), encoding="utf-8")
+    matrix = tmp_path / "matrix.json"
+
+    assert cli.main(["matrix", "--in", str(source), "--out", str(matrix)]) == 0
+    include = json.loads(matrix.read_text(encoding="utf-8"))["include"]
+
+    assert [row["app"] for row in include] == ["reddit"]
+    assert include[0]["target"] == "2026.41.0"
+
+
 def test_failed_app_never_claims_a_build(monkeypatch, tmp_path) -> None:
     """A FAILED row reported 'built 6.98.4, behind 0' for an unbuildable app."""
     from engine.freshness.model import Ceiling
