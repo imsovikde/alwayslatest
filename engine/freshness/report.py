@@ -65,7 +65,9 @@ def load_json(path: str | Path) -> dict | None:
     if not source.exists():
         return None
     try:
-        return json.loads(source.read_text(encoding="utf-8"))
+        # utf-8-sig: PowerShell's Set-Content and several Windows editors write a
+        # BOM, and json.loads rejects it. A BOM is not a malformed payload.
+        return json.loads(source.read_text(encoding="utf-8-sig"))
     except (json.JSONDecodeError, OSError):
         return None
 

@@ -33,16 +33,35 @@ def _table(header: list[str], rows: list[list[str]]) -> list[str]:
     return lines
 
 
-def render_release_notes(payload: dict, *, title_note: str = "") -> str:
-    """Render the release body from a ``freshness.json`` payload."""
+def render_release_notes(
+    payload: dict,
+    *,
+    title_note: str = "",
+    artifacts: Iterable[dict] | None = None,
+) -> str:
+    """Render the release body from a ``freshness.json`` payload.
+
+    ``artifacts`` is what the build jobs actually handed over:
+    ``[{"app", "name", "size_bytes", "sha256"}, ...]``. Without it the body can
+    only say what was *resolved*, so the size and hash columns come out empty —
+    which is exactly the state that shipped ``BUILD 0`` next to two attached
+    APKs on 2026-12-11.
+    """
     apps = payload.get("apps", [])
     generated = payload.get("generated_at", "unknown")
     counts = payload.get("counts", {})
+
+    by_app: dict[str, dict] = {}
+    for item in artifacts or []:
+        app = item.get("app")
+        if app and app not in by_app:
+            by_app[app] = item
 
     built = [a for a in apps if a["status"] in ("BUILD",)]
     gaps = [a for a in apps if a["status"] == "PATCH_GAP"]
     current = [a for a in apps if a["status"] == "UP_TO_DATE"]
     broken = [a for a in apps if a["status"] in ("FAILED", "REGRESSION")]
+    known = {a["app"] for a in apps}
 
     lines: list[str] = []
     lines.append(f"# {TITLE} - {generated}")
@@ -57,34 +76,63 @@ def render_release_notes(payload: dict, *, title_note: str = "") -> str:
         lines.append(title_note)
     lines.append("")
     lines.append(
+        f"`APKs {len(by_app)}` | "
         f"`BUILD {counts.get('BUILD', 0)}` | `PATCH_GAP {counts.get('PATCH_GAP', 0)}` | "
         f"`UP_TO_DATE {counts.get('UP_TO_DATE', 0)}` | `FAILED {counts.get('FAILED', 0)}` | "
         f"`REGRESSION {counts.get('REGRESSION', 0)}`"
     )
     lines.append("")
 
-    lines.append("## Built in this run")
+    lines.append("## Attached in this release")
     lines.append("")
-    if built or gaps:
-        rows = [
-            [
-                a["app"],
-                a.get("built_version") or "-",
-                (a.get("public") or {}).get("version") or "-",
-                a["status"],
-                a.get("behind") or "0",
-                str(a.get("size_bytes") and _fmt_size(a["size_bytes"]) or "-"),
-                f"`{(a.get('sha256') or '')[:12]}`" if a.get("sha256") else "-",
-            ]
-            for a in built + gaps
-        ]
+    if by_app:
+        rows = []
+        for record in apps:
+            item = by_app.get(record["app"])
+            if not item:
+                continue
+            rows.append([
+                record["app"],
+                f"`{item.get('name') or '-'}`",
+                record.get("built_version") or "-",
+                _fmt_size(item.get("size_bytes")),
+                f"`{(item.get('sha256') or '')[:16]}`" if item.get("sha256") else "-",
+                record.get("behind") or "0",
+            ])
+        for app, item in by_app.items():
+            if app in known:
+                continue
+            rows.append([
+                app,
+                f"`{item.get('name') or '-'}`",
+                "-",
+                _fmt_size(item.get("size_bytes")),
+                f"`{(item.get('sha256') or '')[:16]}`" if item.get("sha256") else "-",
+                "-",
+            ])
         lines.extend(_table(
-            ["App", "Built", "Public latest", "Status", "Behind", "Size", "SHA-256"],
+            ["App", "APK", "Built", "Size", "SHA-256", "Behind"],
             rows,
         ))
     else:
-        lines.append("_nothing needed rebuilding_")
+        lines.append("_no APK was attached to this release_")
     lines.append("")
+
+    unattached = [a for a in built + gaps if a["app"] not in by_app]
+    if unattached:
+        lines.append("## Resolved a build, attached nothing")
+        lines.append("")
+        rows = [
+            [
+                a["app"],
+                a["status"],
+                a.get("built_version") or "-",
+                "the build job produced no verifiable APK",
+            ]
+            for a in unattached
+        ]
+        lines.extend(_table(["App", "Status", "Target", "Reason"], rows))
+        lines.append("")
 
     lines.append("## Patch gap - app is ahead of the patches")
     lines.append("")

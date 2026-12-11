@@ -80,15 +80,15 @@ jobs:
           echo "count=$COUNT" >> "$GITHUB_OUTPUT"
           echo "matrix=$(cat build_matrix.json | tr -d '\n')" >> "$GITHUB_OUTPUT"
 
-      - name: Render release notes
-        run: python -m engine notes --in freshness.json --out RELEASE_NOTES.md
-
+      # The release body is rendered once, in publish, from what the build jobs
+      # actually handed over. Rendering it here as well produced a body that
+      # said "BUILD 0" beside two attached APKs on 2026-12-11, because resolve
+      # cannot know whether a build will succeed.
       - uses: actions/upload-artifact@v4
         with:
           name: freshness
           path: |
             freshness.json
-            RELEASE_NOTES.md
             build_matrix.json
           retention-days: 7
 
@@ -219,6 +219,41 @@ jobs:
           pattern: apk-*
           path: apks
           merge-multiple: true
+
+      - name: Install engine dependencies
+        run: python -m pip install -r requirements.txt
+
+      - name: Record what was actually built
+        run: |
+          python - <<'PY'
+          import hashlib, json, pathlib
+          payload = json.load(open("out/freshness.json"))
+          known = sorted((a["app"] for a in payload["apps"]), key=len, reverse=True)
+          found = []
+          for path in sorted(pathlib.Path("apks").glob("*.apk")):
+              app = next((a for a in known if path.name.startswith(f"{a}-")), None)
+              digest = hashlib.sha256()
+              with path.open("rb") as fh:
+                  for chunk in iter(lambda: fh.read(1 << 20), b""):
+                      digest.update(chunk)
+              found.append({
+                  "app": app or path.name.split("-")[0],
+                  "name": path.name,
+                  "size_bytes": path.stat().st_size,
+                  "sha256": digest.hexdigest(),
+              })
+              print(f"{path.name}  {path.stat().st_size} bytes  app={app or 'unmatched'}")
+          pathlib.Path("out/artifacts.json").write_text(json.dumps(found, indent=2), encoding="utf-8")
+          if not found:
+              print("no APK arrived from the build jobs")
+          PY
+
+      - name: Render the release body from the artifacts that arrived
+        run: |
+          python -m engine notes \
+            --in out/freshness.json \
+            --assets out/artifacts.json \
+            --out out/RELEASE_NOTES.md
 
       - name: Assemble release assets
         id: assets

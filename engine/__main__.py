@@ -235,9 +235,17 @@ def cmd_notes(args: argparse.Namespace) -> int:
     if payload is None:
         print(f"no freshness payload at {args.infile}")
         return 2
-    body = render_release_notes(payload)
+    artifacts = None
+    if getattr(args, "assets", None):
+        artifacts = load_json(Path(args.assets))
+        if artifacts is None:
+            print(f"no artifact manifest at {args.assets}; rendering without size and hash")
+    body = render_release_notes(payload, artifacts=artifacts)
     Path(args.out).write_text(body, encoding="utf-8")
-    print(f"wrote {args.out} ({len(body)} bytes, {len(payload.get('apps', []))} apps)")
+    print(
+        f"wrote {args.out} ({len(body)} bytes, {len(payload.get('apps', []))} apps, "
+        f"{len(artifacts or [])} attached APKs)"
+    )
     return 0
 
 
@@ -357,6 +365,12 @@ def build_parser() -> argparse.ArgumentParser:
     notes = sub.add_parser("notes", help="render release notes from freshness.json")
     notes.add_argument("--in", dest="infile", default=str(DEFAULT_FRESHNESS))
     notes.add_argument("--out", default=str(ROOT / "RELEASE_NOTES.md"))
+    notes.add_argument(
+        "--assets",
+        default=None,
+        help="JSON list of attached APKs ({app,name,size_bytes,sha256}); without it the "
+        "body can only describe what was resolved, not what was built",
+    )
     notes.set_defaults(func=cmd_notes)
 
     matrix = sub.add_parser("matrix", help="turn freshness.json into a build matrix")

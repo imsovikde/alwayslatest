@@ -64,3 +64,49 @@ def test_status_counts_are_stated() -> None:
 
 def test_render_is_deterministic() -> None:
     assert _render() == _render()
+
+
+def test_attached_artifacts_carry_size_and_hash() -> None:
+    """A body that lists an APK with an empty size column is a false claim."""
+    payload = to_json(
+        [_record("youtube", "PATCH_GAP", "21.35.448", "21.49.127", "21.35.448", behind="minor+14")],
+        generated_at="2026-12-12T00:00:00Z",
+    )
+    body = render_release_notes(
+        payload,
+        artifacts=[
+            {
+                "app": "youtube",
+                "name": "youtube-universal-morphe-v21.35.448.apk",
+                "size_bytes": 200_929_369,
+                "sha256": "4d1934eec6175d49ac7b5c01e3b4288b4ee85441ee419e7da76f4eba4c8a60bc",
+            }
+        ],
+    )
+    assert "`APKs 1`" in body
+    assert "191.6 MB" in body
+    assert "`4d1934eec6175d49`" in body
+    assert "youtube-universal-morphe-v21.35.448.apk" in body
+    assert "Resolved a build, attached nothing" not in body
+
+
+def test_a_resolved_build_with_no_artifact_is_called_out() -> None:
+    """The 2026-12-11 defect: two APKs attached while the body said BUILD 0."""
+    payload = to_json(
+        [_record("youtube", "PATCH_GAP", "21.35.448", "21.49.127", "21.35.448")],
+        generated_at="2026-12-12T00:00:00Z",
+    )
+    body = render_release_notes(payload, artifacts=[])
+    assert "`APKs 0`" in body
+    assert "## Resolved a build, attached nothing" in body
+    section = body.split("## Resolved a build, attached nothing")[1].split("##")[0]
+    assert "youtube" in section
+
+
+def test_a_bom_prefixed_json_file_still_loads(tmp_path) -> None:
+    """PowerShell writes a BOM; a BOM is not a malformed payload."""
+    from engine.freshness import load_json
+
+    path = tmp_path / "payload.json"
+    path.write_bytes(b"\xef\xbb\xbf" + b'{"apps": [], "counts": {}}')
+    assert load_json(path) == {"apps": [], "counts": {}}
