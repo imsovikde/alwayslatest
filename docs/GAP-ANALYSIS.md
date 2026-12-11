@@ -1,0 +1,35 @@
+# Gap analysis
+
+Eight defects found in the imported tree. Each row names a behaviour that can
+be observed, the fix, and the test or command that proves the fix. No row says
+"refactor for clarity".
+
+| # | Defect | Root cause | Blast radius | Fix | Proof |
+|---|---|---|---|---|---|
+| D1 | builds every 48 h, not 24 | `patch.yml` cron `30 0 */2 * *` | worst-case staleness 2 days while the README claimed daily | `.github/workflows/build.yml` cron `30 0 * * *` | cron line in the workflow; `docs/STATUS.md` records run timestamps |
+| D2 | README advertised "Daily Build" | badge copied from an earlier schedule | a false freshness claim on the front page | README rewritten; cadence stated once, next to the measured table | `grep -n "Daily Build" README.md` returns nothing |
+| D3 | **silent downgrade** | retry branch advanced to the next older supported version and returned success | users installed a build weeks older than the page implied; no signal anywhere | `engine/freshness/decide.py` returns `REGRESSION`; `src/__main__.py` refuses to descend unless `ALWAYSLATEST_ALLOW_DOWNGRADE=1`, and adds a monotonic guard before patching | `tests/unit/test_decide.py::test_regression_never_publishes`, `::test_regression_survives_force` |
+| D4 | superseded APKs accumulate | cleanup matched on exact filename, and the filename embeds the version, so an old version never matched | 717.2 MB of dead weight on a release page readers use to pick a download | delete-by-identity in the publish job: same `(app, arch)`, different version | `tests/unit/test_asset_prune.py` |
+| D5 | signing keystore committed | `keystore/public.jks` tracked in git | anyone can sign an APK Android accepts as an update over yours | deleted at import, `keystore/` gitignored, CI signs from repository secrets | `git ls-files keystore` returns only `keystore/readme` |
+| D6 | asset-list clutter | per-app reports uploaded beside the merged report | a reader cannot tell state from byproduct | only `freshness.json`, `manifest.json`, APKs and the release body are published | publish step's asset list |
+| D7 | dead job referencing the wrong toolchain | `download-tools` job is `if: ${{ false }}` and still curls `revanced-cli` jars in a Morphe-only pipeline | misleading, costs nothing, teaches the wrong thing | job deleted | workflow has no `download-tools` job |
+| D8 | no test proves the freshness claim | `tests/` covered parsers and helpers, never "is the thing we shipped the newest patched thing" | the product's only claim was untested | `engine` unit suite + live suite below | `pytest tests/unit -q`; `pytest tests/live -q -m live` |
+
+## Tests that exist because of this table
+
+| Test | Defect | What it asserts |
+|---|---|---|
+| `tests/unit/test_decide.py` | D3 | all five statuses, numeric ordering, `REGRESSION` never publishes, rollback only when authorised |
+| `tests/unit/test_version_parse.py` | D3 | `1.10.0 > 1.9.9`, four-part build numbers, Discord's `351.11.-.Stable`, channel and ABI suffixes |
+| `tests/unit/test_freshness_contract.py` | D8 | schema, counts, and a monotonic comparison between two snapshots |
+| `tests/unit/test_asset_prune.py` | D4 | identity matching deletes the old version and never the current one |
+| `tests/live/test_public_latest.py` | D8 | a live probe resolves a version from at least one HTTP 200 source |
+| `tests/live/test_ceiling.py` | D8 | the real CLI returns a non-empty ceiling for each priority package |
+
+## The defect that is not fixed by code
+
+Duolingo's bundle source `hoo-dles/morphe-patches` returns **HTTP 403 —
+repository access blocked**. Nothing can be built from it. The engine reports
+`FAILED` with that reason rather than keeping the last successful artifact and
+calling it current. That is deliberate: an unreachable source is not an
+up-to-date source.
