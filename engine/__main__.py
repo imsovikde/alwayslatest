@@ -1,4 +1,4 @@
-﻿"""Command line entry point: ``python -m engine <command>``.
+"""Command line entry point: ``python -m engine <command>``.
 
 Commands
 --------
@@ -140,7 +140,7 @@ def cmd_freshness(args: argparse.Namespace) -> int:
         ceiling = resolve_ceiling(
             entry.package,
             repo=entry.bundle_repo or DEFAULT_BUNDLE_REPO,
-            cli=Path(args.cli),
+            cli=_cli_path(args.cli),
             java=find_java(),
             channels=tuple(args.channels.split(",")),
         )
@@ -280,7 +280,7 @@ def cmd_build(args: argparse.Namespace) -> int:
     ceiling = resolve_ceiling(
         entry.package,
         repo=entry.bundle_repo or DEFAULT_BUNDLE_REPO,
-        cli=Path(args.cli),
+        cli=_cli_path(args.cli),
         java=find_java(),
         channels=tuple(args.channels.split(",")),
     )

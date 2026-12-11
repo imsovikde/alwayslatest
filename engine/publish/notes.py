@@ -1,4 +1,4 @@
-﻿"""The release note, rendered from two files and nothing else.
+"""The release note, rendered from two files and nothing else.
 
 Pure function of ``freshness.json`` and an artifact map. No network, no clock,
 no scraping at render time. That is what makes a golden-file test possible, and
@@ -57,8 +57,8 @@ def render_release_notes(payload: dict, *, title_note: str = "") -> str:
         lines.append(title_note)
     lines.append("")
     lines.append(
-        f"`BUILD {counts.get('BUILD', 0)}` · `PATCH_GAP {counts.get('PATCH_GAP', 0)}` · "
-        f"`UP_TO_DATE {counts.get('UP_TO_DATE', 0)}` · `FAILED {counts.get('FAILED', 0)}` · "
+        f"`BUILD {counts.get('BUILD', 0)}` | `PATCH_GAP {counts.get('PATCH_GAP', 0)}` | "
+        f"`UP_TO_DATE {counts.get('UP_TO_DATE', 0)}` | `FAILED {counts.get('FAILED', 0)}` | "
         f"`REGRESSION {counts.get('REGRESSION', 0)}`"
     )
     lines.append("")
@@ -95,7 +95,7 @@ def render_release_notes(payload: dict, *, title_note: str = "") -> str:
                 (a.get("public") or {}).get("version") or "-",
                 (a.get("ceiling") or {}).get("max_version") or "-",
                 a.get("behind") or "-",
-                a.get("notes", ["-"])[0][:120],
+                (a.get("notes") or ["-"])[0][:120],
             ]
             for a in gaps
         ]
