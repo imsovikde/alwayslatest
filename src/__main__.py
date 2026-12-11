@@ -179,6 +179,24 @@ def run_build(app_name: str, source: str, arch: str = "universal", report: dict 
         supported_versions = [None]
         logging.warning("No supported versions found, will attempt to fetch latest.")
 
+    # --- AlwaysLatest: the target is chosen by engine.freshness.decide() ----
+    # The loop below used to walk this list newest-first and descend to an
+    # older version on a fingerprint failure. That behaviour is what shipped
+    # three-week-old APKs with a green checkmark. When the engine supplies a
+    # target, the list collapses to that single version and no descent happens.
+    target_override = (getenv("ALWAYSLATEST_TARGET_VERSION") or "").strip()
+    allow_downgrade = getenv("ALWAYSLATEST_ALLOW_DOWNGRADE") == "1"
+    previous_version = (getenv("ALWAYSLATEST_PREVIOUS_VERSION") or "").strip()
+    if target_override:
+        logging.info(f"[alwayslatest] engine target: {target_override}")
+        supported_versions = [target_override]
+    if not allow_downgrade and len(supported_versions) > 1:
+        logging.info(
+            "[alwayslatest] downgrade disabled: only the newest supported "
+            f"version {supported_versions[0]} will be attempted"
+        )
+        supported_versions = supported_versions[:1]
+
     exclude_patches = []
     include_patches = []
 
@@ -233,6 +251,22 @@ def run_build(app_name: str, source: str, arch: str = "universal", report: dict 
             if report is not None:
                 report["error"] = f"Failed to download version {ver or 'latest'}"
             continue # Try next version
+
+        # --- AlwaysLatest: monotonic guard ---------------------------------
+        # A build below the already-published version is never produced by
+        # accident here. decide() refuses it upstream; this second check
+        # catches a downloader that served an older APK than the version it
+        # was asked for.
+        if previous_version and not allow_downgrade:
+            try:
+                from engine.freshness.version import lt as _al_lt
+                if _al_lt(utils.strip_arch_suffix(version), previous_version):
+                    raise SystemExit(
+                        f"[alwayslatest] refusing to build {version}: published "
+                        f"version is {previous_version}"
+                    )
+            except ImportError:
+                logging.warning("[alwayslatest] engine package not importable; monotonic guard skipped")
 
         # --- Normalize/merge input into .apk when needed ---
         if input_apk.suffix != ".apk":
@@ -427,8 +461,21 @@ def run_build(app_name: str, source: str, arch: str = "universal", report: dict 
             input_apk.unlink(missing_ok=True)
             output_apk.unlink(missing_ok=True)
 
-            if attempt_idx < len(supported_versions) - 1 and _should_retry_with_older_version(getattr(e, "output", None)):
+            if (
+                allow_downgrade
+                and attempt_idx < len(supported_versions) - 1
+                and _should_retry_with_older_version(getattr(e, "output", None))
+            ):
+                logging.warning(
+                    "[alwayslatest] explicit downgrade authorised; trying an older version"
+                )
                 continue
+            if _should_retry_with_older_version(getattr(e, "output", None)):
+                logging.error(
+                    "[alwayslatest] newest patchable version failed; refusing to "
+                    "descend to an older build (set ALWAYSLATEST_ALLOW_DOWNGRADE=1 "
+                    "to authorise a downgrade)"
+                )
             raise
 
         # Patch succeeded -> cleanup input, trim stray native libraries, align
