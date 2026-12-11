@@ -1,4 +1,4 @@
-name: tests
+﻿name: tests
 
 on:
   push:
@@ -39,6 +39,7 @@ jobs:
         run: |
           mkdir -p tools
           gh release download --repo MorpheApp/morphe-cli --pattern '*all.jar' --dir tools --clobber
+          mv tools/*all.jar tools/morphe-cli.jar
       - run: pip install pytest
       - name: Live probes
         env:

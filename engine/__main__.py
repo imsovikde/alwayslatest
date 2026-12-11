@@ -1,4 +1,4 @@
-"""Command line entry point: ``python -m engine <command>``.
+﻿"""Command line entry point: ``python -m engine <command>``.
 
 Commands
 --------
@@ -29,6 +29,7 @@ from .freshness import (
     STATUS_REGRESSION,
     STATUS_UP_TO_DATE,
     decide,
+    find_cli,
     find_java,
     load_json,
     previous_versions,
@@ -46,6 +47,13 @@ from .publish.notes import render_release_notes
 DEFAULT_CLI = ROOT / "tools" / "morphe-cli.jar"
 DEFAULT_FRESHNESS = ROOT / "freshness.json"
 DEFAULT_MANIFEST = ROOT / "manifest.json"
+
+
+def _cli_path(override: str | None) -> Path:
+    """Resolve the patcher jar: explicit flag, then canonical name, then newest *all.jar."""
+    if override:
+        return Path(override)
+    return find_cli(ROOT) or DEFAULT_CLI
 
 
 def _now() -> str:
@@ -76,7 +84,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     print(f"java(21+)     {java or 'MISSING'}")
     ok = ok and java is not None
 
-    cli = Path(args.cli)
+    cli = _cli_path(args.cli)
     print(f"morphe-cli    {cli if cli.exists() else 'MISSING'}")
 
     packages = _packages_for(args.apps)
@@ -312,7 +320,7 @@ def cmd_build(args: argparse.Namespace) -> int:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="engine", description="AlwaysLatest build engine")
-    parser.add_argument("--cli", default=str(DEFAULT_CLI), help="path to morphe-cli jar")
+    parser.add_argument("--cli", default=None, help="path to the patcher jar (auto-discovered in tools/ when omitted)")
     parser.add_argument("--timeout", type=int, default=45)
     parser.add_argument("--channels", default="dev,stable", help="patch channels to read, comma separated")
     sub = parser.add_subparsers(dest="command", required=True)

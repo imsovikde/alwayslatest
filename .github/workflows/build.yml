@@ -1,4 +1,4 @@
-name: build
+﻿name: build
 
 # Every 24 hours. The upstream ran every 48 hours while its README advertised a
 # daily build; this schedule and the README now describe the same thing.
@@ -55,6 +55,7 @@ jobs:
         run: |
           mkdir -p tools
           gh release download --repo MorpheApp/morphe-cli --pattern '*all.jar' --dir tools --clobber
+          mv tools/*all.jar tools/morphe-cli.jar
           ls -la tools
 
       - name: Install test dependencies
@@ -121,6 +122,7 @@ jobs:
         run: |
           mkdir -p tools
           gh release download --repo MorpheApp/morphe-cli --pattern '*all.jar' --dir tools --clobber
+          mv tools/*all.jar tools/morphe-cli.jar
 
       - name: Restore signing key
         if: env.SIGNING_KEYSTORE_B64 != ''

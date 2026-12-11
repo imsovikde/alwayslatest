@@ -16,7 +16,7 @@ from .model import (
     PublicProbe,
     SourceProbe,
 )
-from .patch_ceiling import find_java, resolve_ceiling
+from .patch_ceiling import find_cli, find_java, resolve_ceiling
 from .public_version import resolve_public, resolve_apkpure, resolve_aptoide, resolve_playstore
 from .report import SCHEMA, load_json, previous_versions, render_table, to_json, write_json
 

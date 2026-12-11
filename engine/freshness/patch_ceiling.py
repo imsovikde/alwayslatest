@@ -39,6 +39,7 @@ __all__ = [
     "run_list_patches",
     "ceiling_from_outputs",
     "resolve_ceiling",
+    "find_cli",
     "find_java",
 ]
 
@@ -97,6 +98,26 @@ def download_bundle(url: str, destination: Path, timeout: int = 120) -> tuple[Pa
             digest.update(chunk)
             handle.write(chunk)
     return destination, digest.hexdigest()
+
+
+def find_cli(root: Path | None = None) -> Path | None:
+    """Locate the patcher jar.
+
+    The release asset is named ``morphe-desktop-<version>-all.jar``, so anything
+    that hardcodes ``morphe-cli.jar`` works on exactly one machine. The
+    canonical name wins when present; otherwise the newest ``*all.jar`` in
+    ``tools/`` is used.
+    """
+    root = root or Path(__file__).resolve().parent.parent.parent
+    tools = root / "tools"
+    canonical = tools / "morphe-cli.jar"
+    if canonical.exists():
+        return canonical
+    if tools.is_dir():
+        candidates = sorted(tools.glob("*all.jar"), key=lambda p: p.stat().st_mtime, reverse=True)
+        if candidates:
+            return candidates[0]
+    return None
 
 
 def find_java() -> str | None:

@@ -7,11 +7,11 @@ from pathlib import Path
 import pytest
 
 from engine.config import ROOT, load_catalog
-from engine.freshness.patch_ceiling import find_java, resolve_ceiling
+from engine.freshness.patch_ceiling import find_cli, find_java, resolve_ceiling
 
 pytestmark = pytest.mark.live
 
-CLI = ROOT / "tools" / "morphe-cli.jar"
+CLI = find_cli(ROOT)
 
 
 def _entry(app: str):
@@ -27,8 +27,8 @@ def test_ceiling_is_read_from_the_real_cli(app: str) -> None:
     java = find_java()
     if java is None:
         pytest.fail("no Java 21+ runtime; the ceiling cannot be verified")
-    if not CLI.exists():
-        pytest.fail(f"{CLI} missing; the ceiling cannot be verified")
+    if CLI is None:
+        pytest.fail("no patcher jar in tools/; the ceiling cannot be verified")
 
     ceiling = resolve_ceiling(entry.package, repo=entry.bundle_repo, cli=CLI, java=java)
     assert ceiling.error is None, ceiling.error
