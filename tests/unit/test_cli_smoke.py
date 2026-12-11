@@ -112,3 +112,56 @@ def test_matrix_and_notes_run_off_the_same_payload(monkeypatch, tmp_path) -> Non
     assert cli.main(["notes", "--in", str(source), "--out", str(notes)]) == 0
     body = notes.read_text(encoding="utf-8")
     assert "21.49.127" in body and "21.35.448" in body
+
+
+def test_failed_app_never_claims_a_build(monkeypatch, tmp_path) -> None:
+    """A FAILED row reported 'built 6.98.4, behind 0' for an unbuildable app."""
+    from engine.freshness.model import Ceiling
+
+    monkeypatch.setattr(cli, "resolve_public", _stub_public("6.108.3"))
+    monkeypatch.setattr(
+        cli,
+        "resolve_ceiling",
+        lambda package, **kwargs: Ceiling(
+            bundle=None, error="bundle source hoo-dles/morphe-patches unreadable: HTTP 403"
+        ),
+    )
+    monkeypatch.setattr(cli, "probe_mirrors", lambda *a, **k: ())
+    monkeypatch.setattr(cli, "find_java", lambda: "/usr/bin/java")
+
+    # Pretend the imported release page already holds duolingo 6.98.4.
+    from engine.freshness import to_json
+
+    prior = tmp_path / "prior.json"
+    prior.write_text(
+        json.dumps(
+            to_json(
+                [
+                    fm.FreshnessRecord(
+                        app="duolingo",
+                        package="com.duolingo",
+                        arch="arm64-v8a",
+                        status="FAILED",
+                        public={"version": "6.108.3"},
+                        ceiling={},
+                        built_version="6.98.4",
+                    )
+                ],
+                generated_at="2026-12-10T00:00:00Z",
+            )
+        ),
+        encoding="utf-8",
+    )
+
+    out = tmp_path / "freshness.json"
+    code = cli.main(
+        ["freshness", "--apps", "duolingo", "--previous", str(prior), "--out", str(out)]
+    )
+    assert code == 0
+    row = json.loads(out.read_text(encoding="utf-8"))["apps"][0]
+
+    assert row["status"] == fm.STATUS_FAILED
+    assert row["built_version"] is None, "a FAILED row must not claim a built version"
+    assert row["built_at"] is None
+    assert row["previous_version"] == "6.98.4"
+    assert row["behind"] is None, "no ceiling means no measured gap, not zero"

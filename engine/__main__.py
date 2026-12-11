@@ -173,8 +173,18 @@ def cmd_freshness(args: argparse.Namespace) -> int:
                 status=decision.status,
                 public=public.to_dict(),
                 ceiling=ceiling.to_dict(),
-                built_version=decision.target if decision.should_publish else previous.get(app),
-                behind=decision.behind,
+                # built_version is what this row claims the release page holds.
+                # A FAILED row holds nothing: upstream recorded the *previously*
+                # published version here, so the audit said "duolingo FAILED,
+                # built 6.98.4, behind 0" for an app that cannot be built at all.
+                built_version=(
+                    decision.target
+                    if decision.should_publish or decision.status == STATUS_UP_TO_DATE
+                    else None
+                ),
+                previous_version=previous.get(app),
+                # No ceiling means no measured gap. "0" reads as "current".
+                behind=decision.behind if decision.ceiling_version else None,
                 notes=notes,
                 verified={"mirrors": [p.to_dict() for p in mirror_probes]} if mirror_probes else {},
             )

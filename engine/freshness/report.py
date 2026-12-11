@@ -73,14 +73,19 @@ def load_json(path: str | Path) -> dict | None:
 
 
 def previous_versions(payload: dict | None) -> dict[str, str]:
-    """Map ``app`` to the version last published, from a previous freshness file."""
+    """Map ``app`` to the version the release page holds, from a previous file.
+
+    ``built_version`` first. A FAILED row carries no build (it must not claim
+    one), but it may still name what was published earlier, and that is the
+    version a later run must not silently replace with something older.
+    """
     if not payload:
         return {}
     out: dict[str, str] = {}
     for row in payload.get("apps", []):
-        built = row.get("built_version")
-        if built:
-            out[row["app"]] = built
+        version = row.get("built_version") or row.get("previous_version")
+        if version:
+            out[row["app"]] = version
     return out
 
 

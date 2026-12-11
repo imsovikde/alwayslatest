@@ -54,8 +54,14 @@ Measured on this machine, not estimated:
 app             status       public        patches<=     built
 youtube         PATCH_GAP    21.49.127     21.35.448     21.35.448
 youtube-music   PATCH_GAP    9.49.53       9.35.54       9.35.54
-duolingo        FAILED       6.108.3       -             6.98.4
+duolingo        FAILED       6.108.3       -             -
 ```
+
+Duolingo's `built` column is empty on purpose: `hoo-dles/morphe-patches`
+returns HTTP 403 (`reason: tos`), so nothing can be built from it. The version
+6.98.4 that earlier runs printed there was the *previously published* build,
+recorded in a field named `built_version`. It now lives in `previous_version`,
+and a failed row claims no build.
 
 Three things that number set tells you:
 

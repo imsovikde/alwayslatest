@@ -148,7 +148,11 @@ class FreshnessRecord:
     ceiling: dict[str, Any]
     built_version: str | None = None
     built_at: str | None = None
-    behind: str = "0"
+    # What the release page already held before this run. Distinct from
+    # built_version: a failed row can have a previous version and no build.
+    previous_version: str | None = None
+    # None when no patch ceiling was measurable. "0" would read as current.
+    behind: str | None = "0"
     asset: str | None = None
     sha256: str | None = None
     size_bytes: int | None = None
