@@ -64,7 +64,7 @@ To import the entire curated catalog at once:
 2. Tap the **+** button (or navigate to **Import / Export**) $\\rightarrow$ select **Import from URL**.
 3. Paste the configuration URL:
    ```text
-   https://raw.githubusercontent.com/yashrajrocxx/Mophe-AutoBuilds/main/obtainium.json
+   https://raw.githubusercontent.com/imsovikde/alwayslatest/main/obtainium.json
    ```
 4. Tap **Import**. All apps will be added to your Obtainium database and will automatically track daily releases.
 

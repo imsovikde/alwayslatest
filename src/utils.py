@@ -619,7 +619,7 @@ def gh_api_request(endpoint: str) -> dict:
         url = f"https://api.github.com/{clean_endpoint}"
         headers = {
             "Accept": "application/vnd.github+json",
-            "User-Agent": "Morphe-AutoBuilds/1.0"
+            "User-Agent": "alwayslatest/1.0"
         }
         token = env.get("GH_TOKEN") or env.get("GITHUB_TOKEN")
         if token:

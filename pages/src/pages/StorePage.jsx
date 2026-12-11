@@ -17,7 +17,7 @@ import { FilterBar } from '../components/FilterBar';
 import { formatTimeAgo } from '../utils/dateUtils';
 import { getAppMeta } from '../utils/appMeta';
 
-const BULK_URL = 'https://raw.githubusercontent.com/yashrajrocxx/Mophe-AutoBuilds/main/obtainium.json';
+const BULK_URL = 'https://raw.githubusercontent.com/imsovikde/alwayslatest/main/obtainium.json';
 
 export function StorePage() {
   const [manifest, setManifest] = useState(null);

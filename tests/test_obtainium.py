@@ -17,8 +17,8 @@ def _settings(app_obj):
     return json.loads(app_obj["additionalSettings"])
 
 
-BRAVE_URL = "https://github.com/yashrajrocxx/Mophe-AutoBuilds/releases/latest/download/brave-arm64-v8a-kveld9-v1.95.101.apk"
-PAGES_URL = "https://yashrajrocxx.github.io/Mophe-AutoBuilds/downloads.html"
+BRAVE_URL = "https://github.com/imsovikde/alwayslatest/releases/latest/download/brave-arm64-v8a-kveld9-v1.95.101.apk"
+PAGES_URL = "https://imsovikde.github.io/alwayslatest/downloads.html"
 
 
 class TestObtainiumHtmlEntries(unittest.TestCase):
