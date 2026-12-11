@@ -95,6 +95,8 @@ def render_release_notes(
                 record["app"],
                 f"`{item.get('name') or '-'}`",
                 record.get("built_version") or "-",
+                record.get("mode") or "native",
+                (record.get("ceiling") or {}).get("max_version") or "-",
                 _fmt_size(item.get("size_bytes")),
                 f"`{(item.get('sha256') or '')[:16]}`" if item.get("sha256") else "-",
                 record.get("behind") or "0",
@@ -106,14 +108,24 @@ def render_release_notes(
                 app,
                 f"`{item.get('name') or '-'}`",
                 "-",
+                "-",
+                "-",
                 _fmt_size(item.get("size_bytes")),
                 f"`{(item.get('sha256') or '')[:16]}`" if item.get("sha256") else "-",
                 "-",
             ])
         lines.extend(_table(
-            ["App", "APK", "Built", "Size", "SHA-256", "Behind"],
+            ["App", "APK", "Built", "Mode", "Bundle supports", "Size", "SHA-256", "Behind"],
             rows,
         ))
+        if any((r.get("mode") == "forced") for r in apps if r["app"] in by_app):
+            lines.append("")
+            lines.append(
+                "`forced` means the patcher was told to ignore its version check and the "
+                "patches were applied to a release newer than the bundle declares support "
+                "for. It is the difference between \"newest release\" and \"newest release "
+                "the patches were written against\"."
+            )
     else:
         lines.append("_no APK was attached to this release_")
     lines.append("")
@@ -126,7 +138,7 @@ def render_release_notes(
             [
                 a["app"],
                 a["status"],
-                a.get("built_version") or "-",
+                a.get("target") or a.get("built_version") or "-",
                 "the build job produced no verifiable APK",
             ]
             for a in unattached

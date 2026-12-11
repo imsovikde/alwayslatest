@@ -78,9 +78,46 @@ def test_freshness_command_runs_with_the_default_cli(monkeypatch, tmp_path) -> N
     payload = json.loads(out.read_text(encoding="utf-8"))
     assert payload["schema"] == "alwayslatest/freshness@1"
     row = payload["apps"][0]
-    assert row["status"] == fm.STATUS_PATCH_GAP
-    assert row["built_version"] == "21.35.448"
+    assert row["status"] == fm.STATUS_BUILD
+    assert row["target"] == "21.49.127", "the plan is the public release"
+    assert row["built_version"] is None, "resolve has not built anything yet"
+    assert row["mode"] == fm.MODE_FORCED
+    assert row["fallback_version"] == "21.35.448"
     assert row["public"]["version"] == "21.49.127"
+
+
+def test_freshness_without_an_app_list_covers_the_whole_catalogue(monkeypatch, tmp_path) -> None:
+    """The default used to be three apps, and the code path was never executed.
+
+    It crashed on the first run that asked for everything: ``catalog`` is a
+    dict there, so ``for entry in catalog`` yielded strings and ``entry.app``
+    raised AttributeError. This pins both the coverage and the shape.
+    """
+    from engine.config import load_catalog
+
+    monkeypatch.setattr(cli, "resolve_public", _stub_public("1.2.3"))
+    monkeypatch.setattr(cli, "resolve_ceiling", _stub_ceiling("1.2.3"))
+    monkeypatch.setattr(cli, "probe_mirrors", lambda *a, **k: ())
+    monkeypatch.setattr(cli, "find_java", lambda: "/usr/bin/java")
+
+    out = tmp_path / "freshness.json"
+    # An empty previous audit. Without it the fallback manifest of real
+    # published builds makes a stub version of 1.2.3 look like a downgrade,
+    # which is correct behaviour but not what this test is about.
+    previous = tmp_path / "previous.json"
+    previous.write_text(
+        json.dumps({"schema": "alwayslatest/freshness@1", "apps": []}), encoding="utf-8"
+    )
+    assert cli.main(
+        ["freshness", "--out", str(out), "--previous", str(previous)]
+    ) == 0
+
+    payload = json.loads(out.read_text(encoding="utf-8"))
+    expected = {entry.app for entry in load_catalog()}
+    got = {row["app"] for row in payload["apps"]}
+    assert expected == got, f"missing from the default run: {sorted(expected - got)}"
+    assert len(payload["apps"]) == len(expected)
+
 
 
 def test_matrix_and_notes_run_off_the_same_payload(monkeypatch, tmp_path) -> None:
@@ -92,11 +129,12 @@ def test_matrix_and_notes_run_off_the_same_payload(monkeypatch, tmp_path) -> Non
                 app="youtube",
                 package="com.google.android.youtube",
                 arch="universal",
-                status=fm.STATUS_PATCH_GAP,
+                status=fm.STATUS_BUILD,
                 public={"version": "21.49.127"},
                 ceiling={"max_version": "21.35.448"},
-                built_version="21.35.448",
-                behind="minor+14",
+                target="21.49.127",
+                mode=fm.MODE_FORCED,
+                fallback_version="21.35.448",
             )
         ],
         generated_at="2026-12-11T00:00:00Z",
@@ -106,12 +144,39 @@ def test_matrix_and_notes_run_off_the_same_payload(monkeypatch, tmp_path) -> Non
 
     matrix = tmp_path / "matrix.json"
     assert cli.main(["matrix", "--in", str(source), "--out", str(matrix)]) == 0
-    assert json.loads(matrix.read_text(encoding="utf-8"))["include"][0]["app"] == "youtube"
+    include = json.loads(matrix.read_text(encoding="utf-8"))["include"]
+    assert include[0]["app"] == "youtube"
+    assert include[0]["target"] == "21.49.127"
+    assert include[0]["fallback"] == "21.35.448"
+    assert include[0]["mode"] == "forced"
 
     notes = tmp_path / "notes.md"
     assert cli.main(["notes", "--in", str(source), "--out", str(notes)]) == 0
     body = notes.read_text(encoding="utf-8")
-    assert "21.49.127" in body and "21.35.448" in body
+    assert "21.49.127" in body
+    assert "## Attached in this release" in body
+
+    # With an artifact present the body must state the mode and the bundle's
+    # own ceiling, so "forced" is visible and not just claimed.
+    assets = tmp_path / "assets.json"
+    assets.write_text(
+        json.dumps(
+            [
+                {
+                    "app": "youtube",
+                    "name": "youtube-universal-morphe-v21.49.127.apk",
+                    "size_bytes": 200_000_000,
+                    "sha256": "a" * 64,
+                }
+            ]
+        ),
+        encoding="utf-8",
+    )
+    assert cli.main(["notes", "--in", str(source), "--assets", str(assets), "--out", str(notes)]) == 0
+    body = notes.read_text(encoding="utf-8")
+    assert "`APKs 1`" in body
+    assert "forced" in body
+    assert "21.35.448" in body, "the bundle's own ceiling must be stated"
 
 
 def test_a_regression_never_enters_the_build_matrix(monkeypatch, tmp_path) -> None:

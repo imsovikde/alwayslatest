@@ -1,0 +1,101 @@
+"""The outcome file, not the plan, decides what the release page claims."""
+
+from __future__ import annotations
+
+from engine.freshness import to_json
+from engine.freshness.model import (
+    STATUS_BUILD,
+    STATUS_FAILED,
+    STATUS_PATCH_GAP,
+    STATUS_SKIP,
+    FreshnessRecord,
+)
+from engine.publish.outcomes import apply_outcomes
+
+
+def _row(app: str, status: str, target: str, public: str, ceiling: str) -> FreshnessRecord:
+    return FreshnessRecord(
+        app=app,
+        package=f"com.example.{app}",
+        arch="universal",
+        status=status,
+        public={"version": public},
+        ceiling={"max_version": ceiling},
+        built_version=target,
+    )
+
+
+def _payload():
+    return to_json(
+        [
+            _row("youtube", "BUILD", "21.49.127", "21.49.127", "21.35.448"),
+            _row("reddit", "BUILD", "2026.41.0", "2026.41.0", "2026.41.0"),
+            _row("spotify", "SKIP", "9.0.1", "9.0.1", "9.0.1"),
+        ],
+        generated_at="2026-12-12T00:00:00Z",
+    )
+
+
+def test_a_successful_forced_build_is_recorded_as_built() -> None:
+    payload = apply_outcomes(
+        _payload(),
+        [{"app": "youtube", "status": "BUILD", "version": "21.49.127", "mode": "forced"}],
+    )
+    row = next(r for r in payload["apps"] if r["app"] == "youtube")
+    assert row["status"] == STATUS_BUILD
+    assert row["built_version"] == "21.49.127"
+    assert row["mode"] == "forced"
+    assert row["behind"] == "0"
+
+
+def test_a_forced_build_that_fell_back_publishes_the_gap_not_the_plan() -> None:
+    """The plan said 21.49.127. The job produced 21.35.448. The page says 21.35.448."""
+    payload = apply_outcomes(
+        _payload(),
+        [
+            {
+                "app": "youtube",
+                "status": "PATCH_GAP",
+                "version": "21.35.448",
+                "mode": "native",
+                "reason": "forced patch of 21.49.127 failed",
+            }
+        ],
+    )
+    row = next(r for r in payload["apps"] if r["app"] == "youtube")
+    assert row["status"] == STATUS_PATCH_GAP
+    assert row["built_version"] == "21.35.448"
+    assert row["behind"] == "minor+14"
+    assert any("21.49.127" in n for n in row["notes"])
+
+
+def test_a_skip_records_no_build() -> None:
+    payload = apply_outcomes(
+        _payload(),
+        [{"app": "spotify", "status": "SKIP", "reason": "no mirror served 9.0.1"}],
+    )
+    row = next(r for r in payload["apps"] if r["app"] == "spotify")
+    assert row["status"] == STATUS_SKIP
+    assert row["built_version"] is None
+
+
+def test_a_missing_outcome_demotes_a_planned_build_to_failed() -> None:
+    payload = apply_outcomes(_payload(), [])
+    reddit = next(r for r in payload["apps"] if r["app"] == "reddit")
+    assert reddit["status"] == STATUS_FAILED
+    assert reddit["built_version"] is None
+    assert any("no outcome" in n for n in reddit["notes"])
+
+
+def test_counts_follow_the_merged_rows() -> None:
+    payload = apply_outcomes(
+        _payload(),
+        [
+            {"app": "youtube", "status": "BUILD", "version": "21.49.127"},
+            {"app": "reddit", "status": "SKIP", "reason": "not served"},
+            {"app": "spotify", "status": "PATCH_FAILED", "reason": "boom"},
+        ],
+    )
+    assert payload["counts"][STATUS_BUILD] == 1
+    assert payload["counts"][STATUS_SKIP] == 1
+    assert payload["counts"][STATUS_FAILED] == 1

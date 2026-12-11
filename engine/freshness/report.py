@@ -31,6 +31,7 @@ _STATUS_ORDER = {
     "PATCH_GAP": 2,
     "BUILD": 3,
     "UP_TO_DATE": 4,
+    "SKIP": 5,
 }
 
 
@@ -100,7 +101,13 @@ def render_table(records: Iterable[FreshnessRecord]) -> str:
     for record in rows:
         public = record.public.get("version") or "-"
         ceiling = record.ceiling.get("max_version") or "-"
-        built = record.built_version or "-"
+        # Parentheses mean "planned, not built". A resolve run has no facts yet.
+        if record.built_version:
+            built = record.built_version
+        elif record.target:
+            built = f"({record.target})"
+        else:
+            built = "-"
         note = record.notes[0] if record.notes else record.behind
         lines.append(
             f"{record.app:<16}{record.status:<13}{public:<14}{ceiling:<14}{built:<14}{note}"

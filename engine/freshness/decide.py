@@ -1,4 +1,4 @@
-"""The decision that replaced the upstream version walk.
+﻿"""The decision that replaced the upstream version walk.
 
 Upstream (``src/__main__.py``, imported at 5ea78afd) enumerated every version
 its patch bundle claimed to support, tried the newest, and on a fingerprint
@@ -7,19 +7,26 @@ code 0. A reader of the release page could not tell a today build from a
 three-weeks-ago build.
 
 ``decide`` is a pure function. It takes what exists, what can be patched, and
-what we already shipped, and returns exactly one of five statuses. It never
-consults the clock, the filesystem, or the network.
+what we already shipped, and returns exactly one status. It never consults the
+clock, the filesystem, or the network.
+
+The target is the **newest public release**, not the newest version the patch
+bundle claims to support. ``morphe patch --force`` exists precisely for that
+and was never used upstream. The bundle's ceiling survives as the fallback we
+drop to only when a forced patch produces nothing that verifies, which is
+reported as ``PATCH_GAP`` rather than hidden.
 """
 
 from __future__ import annotations
 
 from . import version as v
 from .model import (
+    MODE_FORCED,
+    MODE_NATIVE,
     STATUS_BUILD,
     STATUS_FAILED,
-    STATUS_PATCH_GAP,
     STATUS_REGRESSION,
-    STATUS_UP_TO_DATE,
+    STATUS_SKIP,
     Decision,
 )
 
@@ -76,12 +83,14 @@ def decide(
             ceiling_version=ceiling,
             previous_version=previous,
             reason=f"authorised rollback to {rollback_to}",
+            mode=MODE_NATIVE,
             detail=detail,
         )
 
     if ceiling is None:
-        # No bundle could be read. Without a ceiling there is no defensible
-        # target, so nothing is published and the run fails loudly.
+        # No bundle could be read. ``--force`` skips the *version check* inside
+        # the patcher; it cannot run patches that were never downloaded. So a
+        # missing bundle is still fatal, and saying otherwise would be a lie.
         return Decision(
             status=STATUS_FAILED,
             app=app,
@@ -89,24 +98,23 @@ def decide(
             public_version=public,
             ceiling_version=None,
             previous_version=previous,
-            reason="patch ceiling unavailable: no bundle could be read",
+            reason="patch bundle unreadable: no patches to apply",
             detail=detail,
         )
 
     if public is None:
-        # Mirrors failed. A previous build is still the newest thing we know
-        # how to make, so keep it and say the claim is unverified rather than
-        # inventing freshness.
+        # Mirrors failed. Nothing new can be named, so nothing is built. This is
+        # a skip, not an "up to date" claim: an outage is not freshness.
         if previous is not None:
             return Decision(
-                status=STATUS_UP_TO_DATE,
+                status=STATUS_SKIP,
                 app=app,
                 package=package,
                 target=previous,
                 public_version=None,
                 ceiling_version=ceiling,
                 previous_version=previous,
-                reason="public version unresolved; keeping last verified build",
+                reason="public version unresolved; last verified build kept, nothing rebuilt",
                 detail=detail,
             )
         return Decision(
@@ -120,60 +128,44 @@ def decide(
             detail=detail,
         )
 
-    # The only place a target is computed. Newest of what exists, capped by
-    # what can be patched.
-    target = v.min_version([public, ceiling])
+    # Latest first. The patch bundle's ceiling is no longer the target: it is
+    # the fallback. ``morphe patch --force`` ("don't check for compatibility
+    # with the supplied APK's version") is what makes the newest release
+    # reachable at all.
+    target = public
+    forced = v.lt(ceiling, public)
+    fallback = ceiling if forced else None
 
-    if previous is not None and v.lt(target, previous) and not rollback_authorized:
+    if previous is not None and v.lt(public, previous) and not rollback_authorized:
         return Decision(
             status=STATUS_REGRESSION,
             app=app,
             package=package,
-            target=target,
+            target=public,
             public_version=public,
             ceiling_version=ceiling,
             previous_version=previous,
-            behind=v.behind_by(target, public),
+            behind=v.behind_by(public, public),
             reason=(
-                f"newest buildable version {target} is older than the published "
-                f"{previous}; refusing to downgrade"
+                f"public release {public} is older than the published {previous}; "
+                "refusing to downgrade"
             ),
             detail=detail,
         )
 
-    if v.lt(ceiling, public):
+    if not force and not bundle_changed and previous is not None and v.eq(target, previous):
         return Decision(
-            status=STATUS_PATCH_GAP,
+            status=STATUS_SKIP,
             app=app,
             package=package,
             target=target,
-            public_version=public,
-            ceiling_version=ceiling,
-            previous_version=previous,
-            behind=v.behind_by(target, public),
-            reason=(
-                f"patches support up to {ceiling}, public release is {public}; "
-                "building the newest patchable version and publishing the gap"
-            ),
-            detail=detail,
-        )
-
-    if (
-        not force
-        and not bundle_changed
-        and previous is not None
-        and v.eq(target, previous)
-    ):
-        return Decision(
-            status=STATUS_UP_TO_DATE,
-            app=app,
-            package=package,
-            target=previous,
             public_version=public,
             ceiling_version=ceiling,
             previous_version=previous,
             behind="0",
-            reason="already built at the newest patchable version",
+            mode=MODE_FORCED if forced else MODE_NATIVE,
+            fallback_version=fallback,
+            reason="already published at the newest public version; nothing to rebuild",
             detail=detail,
         )
 
@@ -185,7 +177,15 @@ def decide(
         public_version=public,
         ceiling_version=ceiling,
         previous_version=previous,
-        behind=v.behind_by(target, public),
-        reason="newest version is patchable",
+        behind="0",
+        mode=MODE_FORCED if forced else MODE_NATIVE,
+        fallback_version=fallback,
+        reason=(
+            f"{public} is newer than the newest patched version {ceiling}; "
+            "building it with --force and falling back to "
+            f"{ceiling} only if the patched output fails verification"
+            if forced
+            else "newest public version is within the patch bundle's support"
+        ),
         detail=detail,
     )

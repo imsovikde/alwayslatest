@@ -1,13 +1,16 @@
-"""Freshness: what exists, what can be patched, what we shipped."""
+﻿"""Freshness: what exists, what can be patched, what we shipped."""
 
 from .availability import probe_mirrors
 from .decide import decide
 from .model import (
     ALL_STATUSES,
+    MODE_FORCED,
+    MODE_NATIVE,
     STATUS_BUILD,
     STATUS_FAILED,
     STATUS_PATCH_GAP,
     STATUS_REGRESSION,
+    STATUS_SKIP,
     STATUS_UP_TO_DATE,
     Bundle,
     Ceiling,
@@ -22,10 +25,13 @@ from .report import SCHEMA, load_json, previous_versions, render_table, to_json,
 
 __all__ = [
     "ALL_STATUSES",
+    "MODE_FORCED",
+    "MODE_NATIVE",
     "STATUS_BUILD",
     "STATUS_FAILED",
     "STATUS_PATCH_GAP",
     "STATUS_REGRESSION",
+    "STATUS_SKIP",
     "STATUS_UP_TO_DATE",
     "Bundle",
     "Ceiling",
@@ -35,6 +41,7 @@ __all__ = [
     "SCHEMA",
     "SourceProbe",
     "decide",
+    "find_cli",
     "find_java",
     "load_json",
     "previous_versions",

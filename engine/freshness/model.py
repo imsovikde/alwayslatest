@@ -10,12 +10,15 @@ from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from typing import Any
 
-#: The five outcomes ``decide()`` can return.
+#: The outcomes ``decide()`` can return.
 STATUS_BUILD = "BUILD"
 STATUS_UP_TO_DATE = "UP_TO_DATE"
 STATUS_PATCH_GAP = "PATCH_GAP"
 STATUS_REGRESSION = "REGRESSION"
 STATUS_FAILED = "FAILED"
+#: Nothing to do this run: already current, or the newest release could not be
+#: named. Deliberately distinct from UP_TO_DATE, which is a freshness claim.
+STATUS_SKIP = "SKIP"
 
 ALL_STATUSES = (
     STATUS_BUILD,
@@ -23,7 +26,12 @@ ALL_STATUSES = (
     STATUS_PATCH_GAP,
     STATUS_REGRESSION,
     STATUS_FAILED,
+    STATUS_SKIP,
 )
+
+#: How a build was asked for.
+MODE_NATIVE = "native"
+MODE_FORCED = "forced"
 
 
 def utcnow() -> str:
@@ -121,6 +129,12 @@ class Decision:
     ceiling_version: str | None = None
     previous_version: str | None = None
     behind: str = "0"
+    #: "native" (inside the bundle's supported versions) or "forced"
+    #: (``morphe patch --force``, newest release, version check bypassed).
+    mode: str = MODE_NATIVE
+    #: The newest version the bundle does support, when ``mode`` is forced and
+    #: the build job may have to fall back to it.
+    fallback_version: str | None = None
     reason: str = ""
     detail: dict[str, Any] = field(default_factory=dict)
 
@@ -146,6 +160,9 @@ class FreshnessRecord:
     status: str
     public: dict[str, Any]
     ceiling: dict[str, Any]
+    #: What this run intends to build. A plan, not a fact.
+    target: str | None = None
+    #: What a build job actually produced. Only a build outcome may set this.
     built_version: str | None = None
     built_at: str | None = None
     # What the release page already held before this run. Distinct from
@@ -153,6 +170,10 @@ class FreshnessRecord:
     previous_version: str | None = None
     # None when no patch ceiling was measurable. "0" would read as current.
     behind: str | None = "0"
+    # "native" or "forced" - how the build was requested.
+    mode: str = MODE_NATIVE
+    # The newest version the bundle supports, when a forced build may fall back.
+    fallback_version: str | None = None
     asset: str | None = None
     sha256: str | None = None
     size_bytes: int | None = None

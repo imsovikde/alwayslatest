@@ -9,9 +9,13 @@ on:
   workflow_dispatch:
     inputs:
       apps:
-        description: 'space separated apps, or empty for the default set'
+        description: 'space separated apps, or empty for the whole catalogue'
         required: false
         default: ''
+      force:
+        description: 'build the newest release even if it is above the patch bundle ceiling'
+        type: boolean
+        default: true
       dry_run:
         description: 'resolve and report only, publish nothing'
         type: boolean
@@ -33,7 +37,10 @@ jobs:
   resolve:
     name: resolve what exists vs what can be patched
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    # The full catalogue is 28 apps. Each one costs a mirror probe plus two JVM
+    # invocations to read its bundle, so this is the job most likely to need
+    # the clock.
+    timeout-minutes: 120
     outputs:
       matrix: ${{ steps.matrix.outputs.matrix }}
       count: ${{ steps.matrix.outputs.count }}
@@ -66,10 +73,19 @@ jobs:
           GH_TOKEN: ${{ secrets.CUSTOM_GH_TOKEN || secrets.GITHUB_TOKEN }}
         run: |
           APPS="${{ github.event.inputs.apps }}"
-          if [ -z "$APPS" ]; then
-            python -m engine freshness --apps youtube youtube-music duolingo
+          FORCE=""
+          if [ "${{ github.event.inputs.force }}" = "false" ]; then
+            echo "forced builds disabled for this dispatch"
           else
-            python -m engine freshness --apps $APPS
+            FORCE="--force"
+          fi
+          if [ -z "$APPS" ]; then
+            # No list means every app in patch-config.json. The old default was
+            # three apps, which is why the release page never covered the
+            # catalogue the README promised.
+            python -m engine freshness $FORCE
+          else
+            python -m engine freshness --apps $APPS $FORCE
           fi
 
       - name: Build matrix
@@ -129,18 +145,54 @@ jobs:
         run: echo "$SIGNING_KEYSTORE_B64" | base64 -d > release.jks
 
       - name: Build
+        id: build
         env:
           GH_TOKEN: ${{ secrets.CUSTOM_GH_TOKEN || secrets.GITHUB_TOKEN }}
           APP_NAME: ${{ matrix.app }}
           SOURCE: ${{ matrix.source }}
-          ALWAYSLATEST_TARGET_VERSION: ${{ matrix.target }}
+          ALWAYSLATEST_OUTCOME: outcomes/outcome-${{ matrix.app }}.json
           KEYSTORE_PATH: release.jks
           KEYSTORE_PASS: ${{ secrets.SIGNING_STORE_PASS }}
           KEY_PASS: ${{ secrets.SIGNING_KEY_PASS }}
           KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
         run: |
           python -m pip install -r requirements.txt
-          python -m src
+          mkdir -p outcomes
+          TARGET="${{ matrix.target }}"
+          FALLBACK="${{ matrix.fallback }}"
+          MODE="${{ matrix.mode }}"
+          echo "plan: app=$APP_NAME target=$TARGET fallback=$FALLBACK mode=$MODE"
+
+          # exit codes from src: 0 built, 3 nothing obtainable (skip),
+          # 4 the patches did not apply, anything else is a real crash.
+          if [ "$MODE" = "forced" ]; then FORCE=1; else FORCE=0; fi
+
+          set +e
+          ALWAYSLATEST_TARGET_VERSION="$TARGET" ALWAYSLATEST_FORCE="$FORCE" python -m src
+          code=$?
+          set -e
+          echo "attempt 1: target=$TARGET force=$FORCE exit=$code"
+
+          if [ "$code" = "4" ] && [ -n "$FALLBACK" ] && [ "$FALLBACK" != "$TARGET" ]; then
+            echo "::warning::the patches did not apply to $TARGET; falling back to $FALLBACK and publishing the gap"
+            rm -f ./*.apk
+            set +e
+            ALWAYSLATEST_TARGET_VERSION="$FALLBACK" \
+              ALWAYSLATEST_FORCE=0 \
+              ALWAYSLATEST_SUCCESS_STATUS=PATCH_GAP \
+              python -m src
+            code=$?
+            set -e
+            echo "attempt 2: target=$FALLBACK force=0 exit=$code"
+          fi
+
+          echo "final exit=$code"
+          # 3 is a skip: nothing obtainable, nothing spent, not a failure.
+          if [ "$code" = "0" ] || [ "$code" = "3" ]; then
+            exit 0
+          fi
+          echo "::error::build for $APP_NAME exited $code"
+          exit "$code"
 
       - name: Verify the artifact we actually produced
         if: always()
@@ -184,6 +236,19 @@ jobs:
           count=$(ls -1 dist/*.apk 2>/dev/null | wc -l)
           echo "verified APKs: $count"
           if [ "$count" -eq 0 ]; then
+            # No APK is not automatically an error: a SKIP spends nothing by
+            # design, and that is the whole point of skipping. It is an error
+            # only when the job claims something else.
+            outcome="outcomes/outcome-${{ matrix.app }}.json"
+            status=""
+            if [ -f "$outcome" ]; then
+              status=$(python -c "import json,sys;print(json.load(open(sys.argv[1])).get('status',''))" "$outcome")
+            fi
+            echo "outcome status: ${status:-none}"
+            if [ "$status" = "SKIP" ]; then
+              echo "::notice::no APK for ${{ matrix.app }} and none was expected: skipped"
+              exit 0
+            fi
             echo "::error::no verifiable APK produced for ${{ matrix.app }}"
             exit 1
           fi
@@ -193,6 +258,17 @@ jobs:
         with:
           name: apk-${{ matrix.app }}
           path: 'dist/*.apk'
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          # What the job actually did. Without this the release body can only
+          # repeat the plan, and a forced build that fell back would still be
+          # advertised at the version it failed to produce.
+          name: outcome-${{ matrix.app }}
+          path: outcomes/*.json
           if-no-files-found: ignore
           retention-days: 7
 
@@ -220,8 +296,24 @@ jobs:
           path: apks
           merge-multiple: true
 
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: outcome-*
+          path: outcomes
+          merge-multiple: true
+        # A run where every app skipped produces no outcome artifacts at all.
+        # That is not an infrastructure failure; apply-outcomes reports it.
+        continue-on-error: true
+
       - name: Install engine dependencies
         run: python -m pip install -r requirements.txt
+
+      - name: Apply what the build jobs actually did
+        run: |
+          python -m engine apply-outcomes \
+            --in out/freshness.json \
+            --outcomes outcomes \
+            --out out/freshness.json
 
       - name: Record what was actually built
         run: |
@@ -314,9 +406,29 @@ jobs:
           python - <<'PY'
           import json, sys
           payload = json.load(open("out/freshness.json"))
-          bad = [a["app"] for a in payload["apps"] if a["status"] == "REGRESSION"]
+          rows = payload["apps"]
+          counts = payload.get("counts", {})
+          print("| app | status | public | built | mode | behind |")
+          print("| --- | --- | --- | --- | --- | --- |")
+          for row in rows:
+              print(
+                  "| {app} | {status} | {public} | {built} | {mode} | {behind} |".format(
+                      app=row["app"],
+                      status=row["status"],
+                      public=(row.get("public") or {}).get("version") or "-",
+                      built=row.get("built_version") or "-",
+                      mode=row.get("mode") or "-",
+                      behind=row.get("behind") or "-",
+                  )
+              )
+          print()
+          print(", ".join(f"{k}={v}" for k, v in counts.items() if v))
+          bad = [a["app"] for a in rows if a["status"] == "REGRESSION"]
           if bad:
               print("REGRESSION in:", ", ".join(bad))
               sys.exit(1)
+          failed = [a["app"] for a in rows if a["status"] == "FAILED"]
+          if failed:
+              print(f"::warning::FAILED: {', '.join(failed)}")
           print("no regressions")
           PY

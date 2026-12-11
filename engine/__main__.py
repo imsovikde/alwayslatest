@@ -21,12 +21,14 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import __version__
-from .config import PRIORITY_APPS, ROOT, load_catalog
+from .config import ROOT, load_catalog
 from .freshness import (
+    MODE_FORCED,
     STATUS_BUILD,
     STATUS_FAILED,
     STATUS_PATCH_GAP,
     STATUS_REGRESSION,
+    STATUS_SKIP,
     STATUS_UP_TO_DATE,
     decide,
     find_cli,
@@ -103,7 +105,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
 
 def _packages_for(apps: list[str] | None) -> dict[str, str]:
     catalog = load_catalog()
-    wanted = apps or list(PRIORITY_APPS)
+    wanted = apps or [entry.app for entry in catalog]
     out = {}
     for entry in catalog:
         if entry.app in wanted and entry.package:
@@ -116,7 +118,9 @@ def _packages_for(apps: list[str] | None) -> dict[str, str]:
 
 def cmd_freshness(args: argparse.Namespace) -> int:
     catalog = {entry.app: entry for entry in load_catalog()}
-    apps = args.apps or list(PRIORITY_APPS)
+    # No list means the whole catalogue. The three-app default is what made the
+    # release page claim "always latest" for a tenth of the apps it shipped.
+    apps = args.apps or list(catalog)
     previous = _previous_map(Path(args.previous) if args.previous else DEFAULT_FRESHNESS)
 
     records: list[FreshnessRecord] = []
@@ -173,18 +177,21 @@ def cmd_freshness(args: argparse.Namespace) -> int:
                 status=decision.status,
                 public=public.to_dict(),
                 ceiling=ceiling.to_dict(),
-                # built_version is what this row claims the release page holds.
-                # A FAILED row holds nothing: upstream recorded the *previously*
-                # published version here, so the audit said "duolingo FAILED,
-                # built 6.98.4, behind 0" for an app that cannot be built at all.
-                built_version=(
-                    decision.target
-                    if decision.should_publish or decision.status == STATUS_UP_TO_DATE
+                # built_version is a fact and only a build job may set it, so
+                # resolve records the plan in `target` and leaves `built_version`
+                # empty. A failed or skipped row therefore cannot claim a build.
+                target=decision.target if decision.should_publish else None,
+                built_version=None,
+                previous_version=previous.get(app),
+                mode=decision.mode,
+                fallback_version=decision.fallback_version,
+                # No ceiling or no public version means no measured gap. "0"
+                # reads as "current".
+                behind=(
+                    decision.behind
+                    if decision.public_version and decision.ceiling_version
                     else None
                 ),
-                previous_version=previous.get(app),
-                # No ceiling means no measured gap. "0" reads as "current".
-                behind=decision.behind if decision.ceiling_version else None,
                 notes=notes,
                 verified={"mirrors": [p.to_dict() for p in mirror_probes]} if mirror_probes else {},
             )
@@ -259,6 +266,34 @@ def cmd_notes(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_apply_outcomes(args: argparse.Namespace) -> int:
+    """Merge the build jobs' outcome files into the freshness payload."""
+    from .publish.outcomes import apply_outcomes
+
+    payload = load_json(Path(args.infile))
+    if payload is None:
+        print(f"no freshness payload at {args.infile}")
+        return 2
+
+    directory = Path(args.outcomes)
+    outcomes: list[dict] = []
+    if directory.is_dir():
+        for path in sorted(directory.glob("*.json")):
+            data = load_json(path)
+            if isinstance(data, dict):
+                outcomes.append(data)
+            else:
+                print(f"ignoring unreadable outcome: {path}")
+
+    apply_outcomes(payload, outcomes)
+    write_json(payload, Path(args.out))
+    print(
+        f"applied {len(outcomes)} outcome(s) -> {args.out}  "
+        f"({', '.join(f'{k}={v}' for k, v in payload['counts'].items() if v)})"
+    )
+    return 0
+
+
 def cmd_matrix(args: argparse.Namespace) -> int:
     """Turn a freshness payload into a GitHub Actions matrix."""
     payload = load_json(Path(args.infile))
@@ -268,7 +303,8 @@ def cmd_matrix(args: argparse.Namespace) -> int:
     catalog = {entry.app: entry for entry in load_catalog()}
     include = []
     for row in payload.get("apps", []):
-        if row["status"] not in (STATUS_BUILD, STATUS_PATCH_GAP):
+        # Only an app this run intends to build. SKIP spends nothing by design.
+        if row["status"] != STATUS_BUILD:
             continue
         entry = catalog.get(row["app"])
         include.append(
@@ -276,7 +312,9 @@ def cmd_matrix(args: argparse.Namespace) -> int:
                 "app": row["app"],
                 "source": entry.source if entry else "morphe",
                 "package": row.get("package"),
-                "target": row.get("built_version"),
+                "target": row.get("target") or row.get("built_version"),
+                "fallback": row.get("fallback_version"),
+                "mode": row.get("mode") or "native",
                 "arch": row.get("arch") or "universal",
             }
         )
@@ -317,22 +355,36 @@ def cmd_build(args: argparse.Namespace) -> int:
     print(json.dumps({"decision": decision.to_dict()}, indent=2))
     if not decision.should_publish:
         print(f"not publishing: {decision.status} — {decision.reason}")
-        return 0 if decision.status == STATUS_UP_TO_DATE else 1
+        return 0 if decision.status in (STATUS_UP_TO_DATE, STATUS_SKIP) else 1
     if args.dry_run:
         print("dry run: would build " + str(decision.target))
         return 0
 
+    target = decision.target
+    forced = decision.mode == MODE_FORCED
+    if args.version and args.version != "latest":
+        # An explicit pin. Still forced, because a pinned version is by
+        # definition a deliberate override of the bundle's own check.
+        target = args.version
+        forced = True
+
     env = dict(os.environ)
-    env["ALWAYSLATEST_TARGET_VERSION"] = decision.target or ""
+    env["ALWAYSLATEST_TARGET_VERSION"] = target or ""
     env["ALWAYSLATEST_PREVIOUS_VERSION"] = previous or ""
     env["ALWAYSLATEST_ALLOW_DOWNGRADE"] = "1" if args.rollback_authorized else "0"
+    env["ALWAYSLATEST_FORCE"] = "1" if forced else "0"
+    outcome_path = ROOT / "outcomes" / f"outcome-{args.app}.json"
+    outcome_path.parent.mkdir(parents=True, exist_ok=True)
+    env["ALWAYSLATEST_OUTCOME"] = str(outcome_path)
     result = subprocess.run(
         [sys.executable, "-m", "src"],
         cwd=str(ROOT),
         env=env,
         text=True,
     )
-    print(f"pipeline exit={result.returncode} target={decision.target}")
+    print(f"pipeline exit={result.returncode} target={target} forced={forced}")
+    if outcome_path.exists():
+        print(outcome_path.read_text(encoding="utf-8"))
     return result.returncode
 
 
@@ -366,6 +418,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     build = sub.add_parser("build", help="build one app at the decided version")
     build.add_argument("--app", required=True)
+    build.add_argument(
+        "--version",
+        default="latest",
+        help="'latest' (the default) or an explicit version to force",
+    )
     build.add_argument("--dry-run", action="store_true")
     build.add_argument("--force", action="store_true")
     build.add_argument("--rollback-to", default=None)
@@ -382,6 +439,14 @@ def build_parser() -> argparse.ArgumentParser:
         "body can only describe what was resolved, not what was built",
     )
     notes.set_defaults(func=cmd_notes)
+
+    merge = sub.add_parser(
+        "apply-outcomes", help="merge the build jobs' outcome files into freshness.json"
+    )
+    merge.add_argument("--in", dest="infile", default=str(DEFAULT_FRESHNESS))
+    merge.add_argument("--outcomes", default=str(ROOT / "outcomes"))
+    merge.add_argument("--out", default=str(DEFAULT_FRESHNESS))
+    merge.set_defaults(func=cmd_apply_outcomes)
 
     matrix = sub.add_parser("matrix", help="turn freshness.json into a build matrix")
     matrix.add_argument("--in", dest="infile", default=str(DEFAULT_FRESHNESS))

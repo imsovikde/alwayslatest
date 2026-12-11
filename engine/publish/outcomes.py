@@ -1,0 +1,104 @@
+"""Merge what the build jobs actually did back into the audit.
+
+``freshness.json`` is written by ``resolve``, before any build runs. It can
+therefore only say what the engine *intended*: "build 21.49.127, forced". If the
+forced patch then fails and the job falls back to 21.35.448, a release page
+still claiming 21.49.127 would be lying.
+
+Each build job writes ``outcome-<app>.json``; this module applies those outcomes
+to the payload before the release body is rendered. The rule is simple: the
+outcome file wins over the plan.
+"""
+
+from __future__ import annotations
+
+from typing import Any, Iterable
+
+from ..freshness import version as v
+from ..freshness.model import (
+    STATUS_BUILD,
+    STATUS_FAILED,
+    STATUS_PATCH_GAP,
+    STATUS_SKIP,
+)
+
+__all__ = ["apply_outcomes", "recount"]
+
+
+def recount(payload: dict) -> dict:
+    """Recompute ``counts`` from the rows, so they cannot drift from the table."""
+    from ..freshness.model import ALL_STATUSES
+
+    rows = payload.get("apps", [])
+    payload["counts"] = {
+        status: sum(1 for r in rows if r.get("status") == status) for status in ALL_STATUSES
+    }
+    return payload
+
+
+def _note(row: dict, message: str) -> None:
+    notes = row.setdefault("notes", [])
+    if message and message not in notes:
+        notes.insert(0, message)
+
+
+def apply_outcomes(payload: dict, outcomes: Iterable[dict]) -> dict:
+    """Apply build outcomes to a freshness payload. Returns the same object."""
+    by_app: dict[str, dict[str, Any]] = {}
+    for outcome in outcomes or []:
+        app = outcome.get("app")
+        if app:
+            by_app[app] = outcome
+
+    for row in payload.get("apps", []):
+        outcome = by_app.get(row.get("app"))
+        if not outcome:
+            # No outcome at all means the job never ran or never reported.
+            # A row that expected a build must not keep claiming one.
+            if row.get("status") == STATUS_BUILD:
+                row["status"] = STATUS_FAILED
+                row["built_version"] = None
+                _note(row, "the build job produced no outcome file")
+            continue
+
+        status = outcome.get("status")
+        version = outcome.get("version")
+        row["failed_patches"] = list(outcome.get("failed_patches") or [])
+
+        if status == STATUS_BUILD:
+            row["status"] = STATUS_BUILD
+            row["built_version"] = version or row.get("built_version")
+            row["mode"] = outcome.get("mode") or row.get("mode") or "native"
+            row["behind"] = "0"
+            if row["failed_patches"]:
+                _note(
+                    row,
+                    f"{len(row['failed_patches'])} patch(es) reported as failed by the "
+                    "patcher; the artifact is built but those features are absent",
+                )
+
+        elif status == STATUS_PATCH_GAP:
+            # The forced build failed verification and the job fell back.
+            built = version or row.get("built_version")
+            public = (row.get("public") or {}).get("version")
+            row["status"] = STATUS_PATCH_GAP
+            row["built_version"] = built
+            row["mode"] = outcome.get("mode") or "native"
+            row["behind"] = v.behind_by(built, public) if built and public else None
+            _note(
+                row,
+                f"patching {public} with --force produced no verifiable artifact; "
+                f"built {built} instead and published the gap",
+            )
+
+        elif status == STATUS_SKIP:
+            row["status"] = STATUS_SKIP
+            row["built_version"] = None
+            _note(row, outcome.get("reason") or "skipped: nothing obtainable")
+
+        else:  # PATCH_FAILED, FAILED, anything unrecognised
+            row["status"] = STATUS_FAILED
+            row["built_version"] = None
+            _note(row, outcome.get("reason") or "the build job failed")
+
+    return recount(payload)

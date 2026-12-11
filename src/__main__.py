@@ -27,11 +27,54 @@ def _should_retry_with_older_version(output: str | None) -> bool:
         or "patching aborted" in t
     )
 
+# --- AlwaysLatest: machine-readable build outcome ------------------------
+# The workflow has to tell three failures apart, and an exit code cannot carry
+# it: the newest release could not be downloaded (skip, spend nothing), the
+# patches did not apply to it (fall back to the newest supported version), or
+# something else broke (fail). So the outcome is written to a file.
+_OUTCOME: dict = {
+    "status": "FAILED",
+    "reason": "no attempt recorded",
+    "app": getenv("APP_NAME"),
+    "mode": "forced" if getenv("ALWAYSLATEST_FORCE") == "1" else "native",
+}
+
+
+def _set_outcome(**fields):
+    _OUTCOME.update(fields)
+
+
+def _write_outcome():
+    path = getenv("ALWAYSLATEST_OUTCOME")
+    if not path:
+        return
+    out = Path(path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(_OUTCOME, indent=2), encoding="utf-8")
+
+
+def _outcome_exit_code() -> int:
+    return {"BUILT": 0, "PATCH_GAP": 0, "SKIP": 3, "PATCH_FAILED": 4}.get(
+        _OUTCOME.get("status"), 1
+    )
+
+
+def _failed_patch_names() -> list[str]:
+    """Patches the CLI reported as failed for this app, from the build record."""
+    record = Path("build_records/failed_patches.json")
+    if not record.exists():
+        return []
+    try:
+        data = json.loads(record.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return []
+    return list(data.get(getenv("APP_NAME") or "", []))
+
+
 def _record_failed_patches(app_name: str, output: str):
     """Scan CLI output for failed patches and record them."""
     if not output:
         return
-        
     failed_patches = []
     # Match lines like "FAILED: Disable email confirmation dialog" or "Failed to apply patch: ..."
     for line in output.splitlines():
@@ -250,6 +293,11 @@ def run_build(app_name: str, source: str, arch: str = "universal", report: dict 
             logging.warning(f"Failed to download version {ver or 'latest'} from all sources.")
             if report is not None:
                 report["error"] = f"Failed to download version {ver or 'latest'}"
+            _set_outcome(
+                status="SKIP",
+                target=ver,
+                reason=f"no mirror served {ver or 'latest'}",
+            )
             continue # Try next version
 
         # --- AlwaysLatest: monotonic guard ---------------------------------
@@ -399,6 +447,11 @@ def run_build(app_name: str, source: str, arch: str = "universal", report: dict 
                     "-jar", str(cli),
                     "patch", "--continue-on-error",
                 ]
+                # --force is "don't check for compatibility with the supplied
+                # APK's version". It is the only way to reach a release newer
+                # than the bundle's ceiling, and the whole point of the engine.
+                if getenv("ALWAYSLATEST_FORCE") == "1":
+                    morphe_cmd.append("--force")
                 for p in patches:
                     morphe_cmd.extend(["--patches", str(p)])
 
@@ -476,6 +529,11 @@ def run_build(app_name: str, source: str, arch: str = "universal", report: dict 
                     "descend to an older build (set ALWAYSLATEST_ALLOW_DOWNGRADE=1 "
                     "to authorise a downgrade)"
                 )
+            _set_outcome(
+                status="PATCH_FAILED",
+                target=ver,
+                reason=(str(getattr(e, "output", "") or e) or "patching failed")[-600:],
+            )
             raise
 
         # Patch succeeded -> cleanup input, trim stray native libraries, align
@@ -558,6 +616,13 @@ def run_build(app_name: str, source: str, arch: str = "universal", report: dict 
         logging.info(f"Signature verified successfully for {signed_apk.name}")
 
         print(f"APK built: {signed_apk.name}")
+        _set_outcome(
+            status=getenv("ALWAYSLATEST_SUCCESS_STATUS") or "BUILT",
+            version=safe_version,
+            file=signed_apk.name,
+            arch=arch,
+            failed_patches=_failed_patch_names(),
+        )
         return str(signed_apk)
 
     # If we got here, every candidate version failed for the requested architecture.
@@ -655,7 +720,43 @@ def main():
     # mark the whole pipeline red; the release step carries the old APK over.
     if getenv("FAIL_ON_NO_APK", "").lower() in ("1", "true", "yes") and not built_apks:
         logging.error(f"No APK was produced for {app_name} ({source}).")
+        _write_outcome()
         exit(1)
 
+    if built_apks:
+        _set_outcome(
+            status=(
+                _OUTCOME["status"]
+                if _OUTCOME.get("status") in ("PATCH_GAP",)
+                else "BUILT"
+            ),
+            file=Path(built_apks[-1]).name,
+            built=[Path(p).name for p in built_apks],
+        )
+    _write_outcome()
+    # 0 built, 3 skipped (nothing obtainable), 4 patches did not apply.
+    # The workflow branches on these; it does not treat 3 or 4 as a crash.
+    raise SystemExit(_outcome_exit_code())
+
 if __name__ == "__main__":
-    main()
+    # The outcome file is how the workflow tells "the newest release was not
+    # obtainable" (skip, spend nothing) from "the patches did not apply"
+    # (fall back to the bundle's ceiling). An exception unwinding out of
+    # main() must still leave that file behind, otherwise a patch failure
+    # reaches the workflow as a bare exit 1 and the fallback never runs.
+    try:
+        main()
+    except SystemExit:
+        _write_outcome()
+        raise
+    except BaseException as exc:
+        if _OUTCOME.get("status") not in ("PATCH_FAILED", "BUILT", "PATCH_GAP", "SKIP"):
+            _set_outcome(
+                status="FAILED",
+                reason=f"{type(exc).__name__}: {exc}"[-600:],
+            )
+        _write_outcome()
+        if _OUTCOME.get("status") == "PATCH_FAILED":
+            logging.error(f"patching failed: {exc}")
+            raise SystemExit(4)
+        raise
