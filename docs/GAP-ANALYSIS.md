@@ -1,4 +1,4 @@
-# Gap analysis
+﻿# Gap analysis
 
 Eight defects found in the imported tree. Each row names a behaviour that can
 be observed, the fix, and the test or command that proves the fix. No row says
@@ -25,6 +25,24 @@ be observed, the fix, and the test or command that proves the fix. No row says
 | `tests/unit/test_asset_prune.py` | D4 | identity matching deletes the old version and never the current one |
 | `tests/live/test_public_latest.py` | D8 | a live probe resolves a version from at least one HTTP 200 source |
 | `tests/live/test_ceiling.py` | D8 | the real CLI returns a non-empty ceiling for each priority package |
+
+## Defects found while deploying, not at import
+
+Two bugs were introduced by this work and caught by running it, which is the
+argument for running it.
+
+| # | Defect | How it surfaced | Fix |
+|---|---|---|---|
+| D9 | the patcher jar was addressed as `tools/morphe-cli.jar` | first CI run: `morphe-cli jar not found`; the release asset is actually `morphe-desktop-2.6.3-all.jar` | `find_cli()` prefers the canonical name, then the newest `*all.jar`; workflows normalise the name after download |
+| D10 | `--cli` gained a `None` default while one call site still wrapped it in `Path()` | second dispatched run: `TypeError: expected str, bytes or os.PathLike object, not NoneType` at `engine/__main__.py:143` | `tests/unit/test_cli_smoke.py` executes `freshness`, `matrix` and `notes` with the network stubbed |
+
+D10 also exposed a third bug the smoke test caught on its first run: `notes.py`
+did `a.get("notes", ["-"])[0]`, which raises `IndexError` whenever the key
+exists with an empty list — exactly what a record with no notes produces.
+
+Both defects share a cause worth naming: the unit suite tested pure functions
+and never executed a command body, so wiring errors were invisible until CI
+ran them.
 
 ## The defect that is not fixed by code
 
