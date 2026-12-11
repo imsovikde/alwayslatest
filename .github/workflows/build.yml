@@ -97,11 +97,12 @@ jobs:
     if: needs.resolve.outputs.count != '0'
     runs-on: ubuntu-latest
     timeout-minutes: 90
-    continue-on-error: true
     strategy:
       fail-fast: false
       max-parallel: 3
       matrix: ${{ fromJson(needs.resolve.outputs.matrix) }}
+    env:
+      SIGNING_KEYSTORE_B64: ${{ secrets.SIGNING_KEYSTORE_B64 }}
     steps:
       - uses: actions/checkout@v4
 
@@ -122,8 +123,8 @@ jobs:
           gh release download --repo MorpheApp/morphe-cli --pattern '*all.jar' --dir tools --clobber
 
       - name: Restore signing key
-        if: ${{ secrets.SIGNING_KEYSTORE_B64 != '' }}
-        run: echo "${{ secrets.SIGNING_KEYSTORE_B64 }}" | base64 -d > release.jks
+        if: env.SIGNING_KEYSTORE_B64 != ''
+        run: echo "$SIGNING_KEYSTORE_B64" | base64 -d > release.jks
 
       - name: Build
         env:
