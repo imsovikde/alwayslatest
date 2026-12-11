@@ -1,0 +1,250 @@
+{
+  "schema": "alwayslatest/freshness@1",
+  "generated_at": "2026-12-11T11:30:19Z",
+  "run_url": null,
+  "engine_version": "1.0.0",
+  "apps": [
+    {
+      "app": "duolingo",
+      "package": "com.duolingo",
+      "arch": "arm64-v8a",
+      "status": "FAILED",
+      "public": {
+        "version": "6.108.3",
+        "agreement": 1,
+        "conflict": true,
+        "sources": [
+          {
+            "name": "apkpure_api",
+            "url": "https://api.pureapk.com/m/v3/cms/app_version?hl=en-US&package_name=com.duolingo",
+            "status": 200,
+            "version": "6.108.3",
+            "error": null,
+            "fetched_at": "2026-12-11T11:30:17Z"
+          },
+          {
+            "name": "aptoide_api",
+            "url": "https://ws75.aptoide.com/api/7/app/get/package_name=com.duolingo",
+            "status": 200,
+            "version": "3.106.5",
+            "error": null,
+            "fetched_at": "2026-12-11T11:30:18Z"
+          },
+          {
+            "name": "playstore_html",
+            "url": "https://play.google.com/store/apps/details?id=com.duolingo&hl=en_IN&gl=IN",
+            "status": 200,
+            "version": null,
+            "error": "page rendered without a server-side version (client-rendered)",
+            "fetched_at": "2026-12-11T11:30:19Z"
+          }
+        ]
+      },
+      "ceiling": {
+        "versions": [],
+        "version_count": 0,
+        "max_version": null,
+        "raw_excerpt": "",
+        "error": "bundle source hoo-dles/morphe-patches unreadable: HTTP 403 Forbidden: {\"message\":\"Repository access blocked\",\"block\":{\"reason\":\"tos\",\"created_at\":\"2026-11-18T19:28:52Z\",\"html_url\":\"https://github.com/tos\"}}"
+      },
+      "built_version": "6.98.4",
+      "built_at": null,
+      "behind": "0",
+      "asset": null,
+      "sha256": null,
+      "size_bytes": null,
+      "verified": {},
+      "notes": [
+        "bundle source hoo-dles/morphe-patches unreadable: HTTP 403 Forbidden: {\"message\":\"Repository access blocked\",\"block\":{\"reason\":\"tos\",\"created_at\":\"2026-11-18T19:28:52Z\",\"html_url\":\"https://github.com/tos\"}}",
+        "patch ceiling unavailable: no bundle could be read"
+      ],
+      "checked_at": "2026-12-11T11:30:19Z"
+    },
+    {
+      "app": "youtube",
+      "package": "com.google.android.youtube",
+      "arch": "universal",
+      "status": "PATCH_GAP",
+      "public": {
+        "version": "21.49.127",
+        "agreement": 1,
+        "conflict": true,
+        "sources": [
+          {
+            "name": "apkpure_api",
+            "url": "https://api.pureapk.com/m/v3/cms/app_version?hl=en-US&package_name=com.google.android.youtube",
+            "status": 200,
+            "version": "21.49.127",
+            "error": null,
+            "fetched_at": "2026-12-11T11:29:10Z"
+          },
+          {
+            "name": "aptoide_api",
+            "url": "https://ws75.aptoide.com/api/7/app/get/package_name=com.google.android.youtube",
+            "status": 200,
+            "version": "20.26.46",
+            "error": null,
+            "fetched_at": "2026-12-11T11:29:11Z"
+          },
+          {
+            "name": "playstore_html",
+            "url": "https://play.google.com/store/apps/details?id=com.google.android.youtube&hl=en_IN&gl=IN",
+            "status": 200,
+            "version": null,
+            "error": "page rendered without a server-side version (client-rendered)",
+            "fetched_at": "2026-12-11T11:29:12Z"
+          }
+        ]
+      },
+      "ceiling": {
+        "versions": [
+          "21.35.448",
+          "21.30.216",
+          "21.28.208",
+          "21.23.492",
+          "21.16.256",
+          "20.26.46"
+        ],
+        "version_count": 6,
+        "max_version": "21.35.448",
+        "raw_excerpt": "INFO: Morphe data root: C:\\Users\\imsov\\repos\\alwayslatest\\repo\\tools\\morphe-data (JAR-adjacent)\nINFO: Package name: com.google.android.youtube\nMost common compatible versions:\n\t21.35.448 (131 patches)\n\t21.30.216 (131 patches)\n\t21.28.208 (131 patches)\n\t21.23.492 (131 patches)\n\t20.26.46 (131 patches)\n\n",
+        "error": null,
+        "bundle": {
+          "source": "MorpheApp/morphe-patches",
+          "channel": "stable",
+          "tag": "v2.5.0",
+          "url": "https://github.com/MorpheApp/morphe-patches/releases/download/v2.5.0/patches-2.5.0.mpp",
+          "sha256": "e9add83341dca919f32dc565a52aadbec3abd55cea47745bdc0f7e84a49a0412",
+          "path": "C:\\Users\\imsov\\AppData\\Local\\Temp\\alwayslatest\\bundles\\patches-2.5.0.mpp",
+          "cli_version": null
+        }
+      },
+      "built_version": "21.35.448",
+      "built_at": null,
+      "behind": "minor+14",
+      "asset": null,
+      "sha256": null,
+      "size_bytes": null,
+      "verified": {
+        "mirrors": [
+          {
+            "name": "dl:apkpure",
+            "url": "https://api.pureapk.com/m/v3/cms/app_detail?hl=en-US&package_name=com.google.android.youtube",
+            "status": 400,
+            "version": null,
+            "error": "empty or non-200 response",
+            "fetched_at": "2026-12-11T11:29:33Z"
+          },
+          {
+            "name": "dl:aptoide",
+            "url": "https://ws75.aptoide.com/api/7/app/get/package_name=com.google.android.youtube",
+            "status": 200,
+            "version": null,
+            "error": "serves 20.26.46, not 21.35.448",
+            "fetched_at": "2026-12-11T11:29:34Z"
+          }
+        ]
+      },
+      "notes": [
+        "patches support up to 21.35.448, public release is 21.49.127; building the newest patchable version and publishing the gap",
+        "no credential-free mirror confirmed the target"
+      ],
+      "checked_at": "2026-12-11T11:29:34Z"
+    },
+    {
+      "app": "youtube-music",
+      "package": "com.google.android.apps.youtube.music",
+      "arch": "arm64-v8a",
+      "status": "PATCH_GAP",
+      "public": {
+        "version": "9.49.53",
+        "agreement": 1,
+        "conflict": true,
+        "sources": [
+          {
+            "name": "apkpure_api",
+            "url": "https://api.pureapk.com/m/v3/cms/app_version?hl=en-US&package_name=com.google.android.apps.youtube.music",
+            "status": 200,
+            "version": "9.49.53",
+            "error": null,
+            "fetched_at": "2026-12-11T11:29:41Z"
+          },
+          {
+            "name": "aptoide_api",
+            "url": "https://ws75.aptoide.com/api/7/app/get/package_name=com.google.android.apps.youtube.music",
+            "status": 200,
+            "version": "9.46.51",
+            "error": null,
+            "fetched_at": "2026-12-11T11:29:43Z"
+          },
+          {
+            "name": "playstore_html",
+            "url": "https://play.google.com/store/apps/details?id=com.google.android.apps.youtube.music&hl=en_IN&gl=IN",
+            "status": 200,
+            "version": null,
+            "error": "page rendered without a server-side version (client-rendered)",
+            "fetched_at": "2026-12-11T11:29:43Z"
+          }
+        ]
+      },
+      "ceiling": {
+        "versions": [
+          "9.35.54",
+          "9.30.53",
+          "9.15.51"
+        ],
+        "version_count": 3,
+        "max_version": "9.35.54",
+        "raw_excerpt": "INFO: Morphe data root: C:\\Users\\imsov\\repos\\alwayslatest\\repo\\tools\\morphe-data (JAR-adjacent)\nINFO: Package name: com.google.android.apps.youtube.music\nMost common compatible versions:\n\t9.35.54 (64 patches)\n\t9.30.53 (64 patches)\n\t9.15.51 (64 patches)\n\n",
+        "error": null,
+        "bundle": {
+          "source": "MorpheApp/morphe-patches",
+          "channel": "stable",
+          "tag": "v2.5.0",
+          "url": "https://github.com/MorpheApp/morphe-patches/releases/download/v2.5.0/patches-2.5.0.mpp",
+          "sha256": "e9add83341dca919f32dc565a52aadbec3abd55cea47745bdc0f7e84a49a0412",
+          "path": "C:\\Users\\imsov\\AppData\\Local\\Temp\\alwayslatest\\bundles\\patches-2.5.0.mpp",
+          "cli_version": null
+        }
+      },
+      "built_version": "9.35.54",
+      "built_at": null,
+      "behind": "minor+14",
+      "asset": null,
+      "sha256": null,
+      "size_bytes": null,
+      "verified": {
+        "mirrors": [
+          {
+            "name": "dl:apkpure",
+            "url": "https://api.pureapk.com/m/v3/cms/app_detail?hl=en-US&package_name=com.google.android.apps.youtube.music",
+            "status": 400,
+            "version": null,
+            "error": "empty or non-200 response",
+            "fetched_at": "2026-12-11T11:30:11Z"
+          },
+          {
+            "name": "dl:aptoide",
+            "url": "https://ws75.aptoide.com/api/7/app/get/package_name=com.google.android.apps.youtube.music",
+            "status": 200,
+            "version": null,
+            "error": "serves 9.46.51, not 9.35.54",
+            "fetched_at": "2026-12-11T11:30:13Z"
+          }
+        ]
+      },
+      "notes": [
+        "patches support up to 9.35.54, public release is 9.49.53; building the newest patchable version and publishing the gap",
+        "no credential-free mirror confirmed the target"
+      ],
+      "checked_at": "2026-12-11T11:30:13Z"
+    }
+  ],
+  "counts": {
+    "BUILD": 0,
+    "UP_TO_DATE": 0,
+    "PATCH_GAP": 2,
+    "REGRESSION": 0,
+    "FAILED": 1
+  }
+}
