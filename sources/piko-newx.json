@@ -1,0 +1,17 @@
+[
+  {
+    "name": "piko-newx-patches"
+  },
+  {
+    "provider": "github",
+    "user": "MorpheApp",
+    "repo": "morphe-cli",
+    "tag": "latest"
+  },
+  {
+    "provider": "github",
+    "user": "crimera",
+    "repo": "piko-newx",
+    "tag": "latest"
+  }
+]

@@ -1,0 +1,9 @@
+{
+    "org": "redditinc",
+    "name": "reddit",
+    "type": "BUNDLE", 
+    "arch": "universal",
+    "dpi": "",
+    "package" : "com.reddit.frontpage",
+    "version" : ""
+}

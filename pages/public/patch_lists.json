@@ -1,0 +1,131 @@
+{
+  "1-1-1-1|rushiranpise": {
+    "include": [],
+    "exclude": []
+  },
+  "adm|oyasumi-patches": {
+    "include": [],
+    "exclude": []
+  },
+  "brave|heval99": {
+    "include": [
+      "Brave Origin",
+      "Disable telemetry",
+      "Hide promotional prompts"
+    ],
+    "exclude": [
+      "Disable ads"
+    ]
+  },
+  "chess|noam": {
+    "include": [],
+    "exclude": []
+  },
+  "chess|prathxm-patches": {
+    "include": [],
+    "exclude": []
+  },
+  "depthwallpaper|rushiranpise": {
+    "include": [],
+    "exclude": []
+  },
+  "discord|venus": {
+    "include": [],
+    "exclude": []
+  },
+  "facebook|hushfacebook": {
+    "include": [],
+    "exclude": []
+  },
+  "gboard|jasonwu": {
+    "include": [],
+    "exclude": []
+  },
+  "google-maps|kazexor-patches": {
+    "include": [],
+    "exclude": []
+  },
+  "google-photos|rookie": {
+    "include": [
+      "Change package name"
+    ],
+    "exclude": [
+      "Spoof build info",
+      "Enable DCIM folders backup control"
+    ]
+  },
+  "instagram|hushgram": {
+    "include": [],
+    "exclude": []
+  },
+  "minimalwidgets|rushiranpise": {
+    "include": [],
+    "exclude": []
+  },
+  "netflix|kazexor-patches": {
+    "include": [],
+    "exclude": []
+  },
+  "oddmar|miguel-morphe-patches": {
+    "include": [],
+    "exclude": []
+  },
+  "pinterest|hushpinterest": {
+    "include": [],
+    "exclude": []
+  },
+  "pocketcasts|rushiranpise": {
+    "include": [],
+    "exclude": []
+  },
+  "red-ball-4|morphe-patches": {
+    "include": [],
+    "exclude": []
+  },
+  "reddit|morphe": {
+    "include": [],
+    "exclude": []
+  },
+  "sdmaidse|paresh": {
+    "include": [],
+    "exclude": []
+  },
+  "spotify|spicetify-morphe-patches": {
+    "include": [],
+    "exclude": []
+  },
+  "telegram|hushtelegram": {
+    "include": [],
+    "exclude": []
+  },
+  "threads|hushthreads": {
+    "include": [],
+    "exclude": []
+  },
+  "tiktok|hushfeed": {
+    "include": [],
+    "exclude": []
+  },
+  "truecaller|heval99": {
+    "include": [],
+    "exclude": []
+  },
+  "twitter|piko-newx": {
+    "include": [],
+    "exclude": []
+  },
+  "youtube|morphe": {
+    "include": [
+      "GmsCore support"
+    ],
+    "exclude": []
+  },
+  "youtube-music|morphe": {
+    "include": [
+      "GmsCore support"
+    ],
+    "exclude": [
+      "AddResourcesPatch"
+    ]
+  }
+}

@@ -1,0 +1,59 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    /* Neutral palette: #fcfcfc #eaeaea #d4d4d4 #737373 #0a0a0a */
+    --background: 0 0% 99%;       /* #fcfcfc */
+    --foreground: 0 0% 4%;        /* #0a0a0a */
+    --card: 0 0% 99%;             /* #fcfcfc */
+    --muted: 0 0% 92%;            /* #eaeaea */
+    --muted-foreground: 0 0% 45%; /* #737373 */
+    --border: 0 0% 83%;           /* #d4d4d4 */
+    --input: 0 0% 83%;            /* #d4d4d4 */
+    --ring: 0 0% 4%;              /* #0a0a0a */
+    --destructive: 0 0% 4%;       /* #0a0a0a */
+    --radius: 0.75rem;
+
+    --surface: 0 0% 92%;          /* #eaeaea */
+    --hover: 0 0% 92%;            /* #eaeaea */
+    --sidebar: 0 0% 99%;          /* #fcfcfc */
+  }
+
+  .dark {
+    /* Neutral steps derived from the same palette, lightened for contrast */
+    --background: 0 0% 4%;        /* #0a0a0a */
+    --foreground: 0 0% 99%;       /* #fcfcfc */
+    --card: 0 0% 7%;
+    --muted: 0 0% 12%;
+    --muted-foreground: 0 0% 64%;
+    --border: 0 0% 18%;
+    --input: 0 0% 18%;
+    --ring: 0 0% 99%;             /* #fcfcfc */
+    --destructive: 0 0% 99%;
+
+    --surface: 0 0% 7%;
+    --hover: 0 0% 14%;
+    --sidebar: 0 0% 3%;
+  }
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+  body {
+    @apply bg-background text-foreground font-sans antialiased;
+  }
+}
+
+@layer utilities {
+  .fade-up {
+    animation: fade-up 300ms ease-out both;
+  }
+  @keyframes fade-up {
+    from { opacity: 0; transform: translateY(6px); }
+    to { opacity: 1; transform: none; }
+  }
+}

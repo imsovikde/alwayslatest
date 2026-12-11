@@ -1,0 +1,7 @@
+# Brave Browser Patches (heval99 / Heval-Morphe-Patches)
+
+# Patcher recommended and community patches
++ Brave Origin
++ Disable telemetry
++ Hide promotional prompts
+- Disable ads

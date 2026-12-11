@@ -1,0 +1,554 @@
+name: Auto Build and Release Morphe
+
+
+on:
+  workflow_dispatch:
+    inputs:
+      force_full_rebuild:
+        description: "Rebuild every app (ignore incremental check)"
+        type: boolean
+        required: false
+        default: false
+  schedule:
+    - cron: '30 0 */2 * *'  # Every 2 days at 6:00 AM IST (00:30 UTC)
+
+jobs:
+  download-tools:
+    name: Download Morphe Tools
+    runs-on: ubuntu-latest
+    if: ${{ false }}
+    outputs:
+      cache-key: ${{ steps.cache-key.outputs.cache-key }}
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+      
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: 3.11
+      
+      - name: Download Morphe Tools
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p tools
+          curl -L "https://github.com/revanced/revanced-cli/releases/latest/download/revanced-cli-all.jar" -o tools/revanced-cli.jar
+          curl -L "https://github.com/revanced/revanced-patches/releases/latest/download/patches.jar" -o tools/patches.jar
+          curl -L "https://github.com/revanced/revanced-integrations/releases/latest/download/app-release-unsigned.apk" -o tools/integrations.apk
+      
+      - name: Cache Tools
+        uses: actions/cache@v4
+        id: cache-tools
+        with:
+          path: tools/
+          key: revanced-tools-${{ hashFiles('patch-config.json', 'arch-config.json') }}
+      
+      - name: Generate Cache Key
+        id: cache-key
+        run: echo "cache-key=${{ steps.cache-tools.outputs.cache-key || 'no-cache' }}" >> $GITHUB_OUTPUT
+
+  check-updates:
+    name: Check for Updates
+    runs-on: ubuntu-latest
+    outputs:
+      has_updates: ${{ steps.check.outputs.has_updates }}
+      build_matrix: ${{ steps.check.outputs.build_matrix }}
+      update_count: ${{ steps.check.outputs.update_count }}
+      total_count: ${{ steps.check.outputs.total_count }}
+      carry_count: ${{ steps.check.outputs.carry_count }}
+      incremental: ${{ steps.check.outputs.incremental }}
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Validate GitHub Auth
+        env:
+          GITHUB_TOKEN: ${{ secrets.CUSTOM_GH_TOKEN || secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.CUSTOM_GH_TOKEN || secrets.GITHUB_TOKEN }}
+        run: |
+          python scripts/validate_github_auth.py
+
+      - name: Install Dependencies
+        run: |
+          pip install -r requirements.txt
+          pip install requests beautifulsoup4
+
+      - name: Run Incremental Update Check
+        id: check
+        env:
+          GITHUB_TOKEN: ${{ secrets.CUSTOM_GH_TOKEN || secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.CUSTOM_GH_TOKEN || secrets.GITHUB_TOKEN }}
+          FORCE_FULL_REBUILD: ${{ inputs.force_full_rebuild || 'false' }}
+        run: |
+          python scripts/check_app_updates.py
+
+      - name: Show Plan Summary
+        run: |
+          echo "Total entries:   ${{ steps.check.outputs.total_count }}"
+          echo "Need rebuild:    ${{ steps.check.outputs.update_count }}"
+          echo "Carry over:      ${{ steps.check.outputs.carry_count }}"
+          echo "Incremental:     ${{ steps.check.outputs.incremental }}"
+
+      - name: Upload Plan Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-plan
+          path: |
+            build_matrix.json
+            carry_over.json
+            new_manifest.json
+            patch_changelogs.json
+          if-no-files-found: warn
+          retention-days: 1
+
+  patch-apps:
+    name: Read Configuration
+    needs: check-updates
+    runs-on: ubuntu-latest
+    if: needs.check-updates.outputs.has_updates == 'true'
+    outputs:
+      matrix: ${{ steps.read-matrix.outputs.matrix }}
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Use Build Matrix from Check
+        id: read-matrix
+        run: |
+          MATRIX='${{ needs.check-updates.outputs.build_matrix }}'
+          if [ -z "$MATRIX" ] || [ "$MATRIX" = "null" ]; then
+            echo "Empty matrix from check; falling back to full patch-config.json"
+            MATRIX=$(jq -c '.patch_list' patch-config.json)
+          fi
+          echo "matrix=$MATRIX" >> "$GITHUB_OUTPUT"
+          echo "Matrix: $MATRIX" | head -c 1000
+
+  build-apps:
+    name: Build Applications
+    needs: patch-apps
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      max-parallel: 10
+      matrix:
+        include: ${{ fromJson(needs.patch-apps.outputs.matrix) }}
+    
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Restore Cached Tools
+        uses: actions/cache@v4
+        with:
+          path: tools/
+          key: revanced-tools-${{ hashFiles('patch-config.json', 'arch-config.json') }}
+
+      - name: Install Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: 3.11
+
+      - name: Install Dependencies
+        run: |
+          pip install -r requirements.txt
+          pip install requests beautifulsoup4
+
+      - name: Setup Java 21
+        uses: actions/setup-java@v5
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Link Google Play Account (gplaydl)
+        env:
+          GPLAYDL_TOKEN: ${{ secrets.GPLAYDL_TOKEN }}
+        run: |
+          if [ -n "$GPLAYDL_TOKEN" ]; then
+            mkdir -p ~/.config/gplaydl
+            jq -n --arg token "$GPLAYDL_TOKEN" '{dispenser: "https://dispenser.gplaydl.com", api_key: $token}' > ~/.config/gplaydl/config.json
+            echo "[OK] gplaydl config created"
+          else
+            echo "[WARN] GPLAYDL_TOKEN secret not set — Google Play source will be skipped, falling back to scrapers"
+          fi
+
+      - name: Build APK
+        env:
+          APP_NAME: ${{ matrix.app_name }}
+          SOURCE: ${{ matrix.source }}
+          GITHUB_TOKEN: ${{ secrets.CUSTOM_GH_TOKEN || secrets.GITHUB_TOKEN }}
+          EXODUS_API_KEY: ${{ secrets.EXODUS_API_KEY }}
+        run: |
+          echo "Building ${{ matrix.app_name }} with ${{ matrix.source }}..."
+          sleep $((RANDOM % 30)).$((RANDOM % 100))
+          
+          python -m src
+
+      - name: Record Build Outputs
+        if: always()
+        env:
+          APP_NAME: ${{ matrix.app_name }}
+          SOURCE: ${{ matrix.source }}
+        run: |
+          mkdir -p build_records
+          # Record every produced APK so manifest can map (app, source, arch) -> filename
+          for apk in *.apk; do
+            [ -e "$apk" ] || continue
+            # record_build.py now detects arch from filename automatically
+            APK_PATH="$apk" python scripts/record_build.py || true
+          done
+          echo "Records produced:"
+          ls -la build_records/ 2>/dev/null || echo "(no records)"
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: apk-${{ matrix.app_name }}-${{ matrix.source }}
+          path: "*.apk"
+
+      - name: Upload Build Records
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-records-${{ matrix.app_name }}-${{ matrix.source }}
+          path: build_records/
+          if-no-files-found: ignore
+
+  create-single-release:
+    name: Create Single Release
+    needs: [check-updates, build-apps]
+    runs-on: ubuntu-latest
+    if: always() && needs.check-updates.outputs.has_updates == 'true'
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.CUSTOM_GH_TOKEN || secrets.GITHUB_TOKEN }}
+
+      - name: Download Build Plan
+        uses: actions/download-artifact@v4
+        with:
+          name: build-plan
+          path: ./build-plan
+        continue-on-error: true
+
+      - name: Download All APK Artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: ./all-apks
+          pattern: apk-*
+
+      - name: Download All Build Records
+        uses: actions/download-artifact@v4
+        with:
+          path: ./all-records
+          pattern: build-records-*
+        continue-on-error: true
+
+      - name: Check if Any APKs Were Built
+        id: check-apks
+        run: |
+          built_count=$(find ./all-apks -name "*.apk" 2>/dev/null | wc -l)
+          echo "Built APKs: $built_count"
+
+          if [ "$built_count" -eq 0 ]; then
+            echo "[INFO] No rebuilt APKs available"
+            echo "skip_release=true" >> $GITHUB_OUTPUT
+          else
+            echo "[OK] $built_count rebuilt APK(s) ready for release"
+            echo "skip_release=false" >> $GITHUB_OUTPUT
+          fi
+      
+      - name: Collect All APKs
+        if: steps.check-apks.outputs.skip_release == 'false'
+        run: |
+          mkdir -p ./release-apks
+          echo "Collecting rebuilt APKs..."
+          find ./all-apks -name "*.apk" -exec cp -f {} ./release-apks/ \; 2>/dev/null || true
+
+          echo "APKs ready for release:"
+          ls -la ./release-apks/
+
+          final_count=$(ls -1 ./release-apks/*.apk 2>/dev/null | wc -l || echo "0")
+          echo "Total APKs: $final_count"
+
+      - name: Build Final Manifest
+        if: steps.check-apks.outputs.skip_release == 'false'
+        run: |
+          echo "Building manifest.json from build-plan + build records..."
+          # The new_manifest.json and patch_changelogs.json live in the build-plan artifact
+          if [ -f ./build-plan/new_manifest.json ]; then
+            cp ./build-plan/new_manifest.json ./new_manifest.json
+          fi
+          if [ -f ./build-plan/patch_changelogs.json ]; then
+            cp ./build-plan/patch_changelogs.json ./patch_changelogs.json
+          fi
+          # Flatten all per-build records into one directory
+          mkdir -p build_records
+          if [ -d ./all-records ]; then
+            find ./all-records -name "*.json" -exec cp {} build_records/ \; 2>/dev/null || true
+          fi
+          python scripts/merge_manifest.py || {
+            echo "[WARN] merge_manifest.py failed; continuing without manifest update."
+            rm -f manifest.json
+          }
+          if [ -f manifest.json ]; then
+            echo "Generating Obtainium configuration and deep links..."
+            python scripts/generate_downloads_page.py ./release-apks/downloads.html || echo "[WARN] generate_downloads_page.py failed"
+            python scripts/generate_obtainium.py || echo "[WARN] generate_obtainium.py failed"
+            python scripts/validate_obtainium.py || echo "[WARN] validate_obtainium.py failed"
+            echo "[OK] manifest.json built:"
+            jq '.entries | length' manifest.json || true
+            cp manifest.json ./release-apks/manifest.json
+            if [ -f obtainium.json ]; then
+              cp obtainium.json ./release-apks/obtainium.json
+            fi
+          fi
+          if [ -f patch_changelogs.json ]; then
+            cp patch_changelogs.json ./release-apks/patch_changelogs.json
+          fi
+          if [ -f build_report.json ]; then
+            echo "[OK] build_report.json built."
+            cp build_report.json ./release-apks/build_report.json
+          fi
+
+      - name: Validate GitHub Auth
+        if: steps.check-apks.outputs.skip_release == 'false'
+        env:
+          GITHUB_TOKEN: ${{ secrets.CUSTOM_GH_TOKEN || secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.CUSTOM_GH_TOKEN || secrets.GITHUB_TOKEN }}
+        run: |
+          python scripts/validate_github_auth.py
+
+      - name: Check Existing Release
+        if: steps.check-apks.outputs.skip_release == 'false'
+        id: check-release
+        env:
+          GITHUB_TOKEN: ${{ secrets.CUSTOM_GH_TOKEN || secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.CUSTOM_GH_TOKEN || secrets.GITHUB_TOKEN }}
+        run: |
+          if gh release view latest >/dev/null 2>&1; then
+            echo "release_exists=true" >> "$GITHUB_OUTPUT"
+            echo "Release 'latest' exists; assets will be updated in place."
+          else
+            echo "release_exists=false" >> "$GITHUB_OUTPUT"
+            echo "Release 'latest' does not exist; it will be created."
+          fi
+      
+      - name: Generate Release Notes
+        if: steps.check-apks.outputs.skip_release == 'false'
+        env:
+          GITHUB_TOKEN: ${{ secrets.CUSTOM_GH_TOKEN || secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.CUSTOM_GH_TOKEN || secrets.GITHUB_TOKEN }}
+        run: |
+          echo "Generating release notes..."
+          
+          if [ "${{ steps.check-release.outputs.release_exists }}" = "true" ]; then
+            python scripts/remove_orphaned_assets.py || echo "[WARN] remove_orphaned_assets.py failed; continuing..."
+            gh release view latest --json assets --jq '.assets[].name' > current_assets.txt
+          else
+            : > current_assets.txt
+          fi
+
+          for apk in ./release-apks/*.apk; do
+            [ -f "$apk" ] || continue
+            basename "$apk" >> current_assets.txt
+          done
+
+          if [ -f ./release-apks/manifest.json ]; then
+            echo "manifest.json" >> current_assets.txt
+          fi
+
+          sort -u current_assets.txt > release_assets.txt
+
+          python scripts/generate_release_notes.py
+      
+      - name: Upload Or Create Release
+        if: steps.check-apks.outputs.skip_release == 'false'
+        env:
+          GITHUB_TOKEN: ${{ secrets.CUSTOM_GH_TOKEN || secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.CUSTOM_GH_TOKEN || secrets.GITHUB_TOKEN }}
+        run: |
+          echo "Publishing rebuilt assets to release..."
+
+          # Count APKs
+          apk_count=$(ls -1 ./release-apks/*.apk 2>/dev/null | wc -l || echo "0")
+
+          if [ $apk_count -eq 0 ]; then
+            echo "[ERROR] No APKs found to release"
+            exit 1
+          fi
+
+          echo "Releasing $apk_count APK(s)..."
+
+          # Build the asset list: APKs + optional manifest.json
+          ASSETS=( ./release-apks/*.apk )
+          if [ -f ./release-apks/manifest.json ]; then
+            ASSETS+=( ./release-apks/manifest.json )
+            echo "Including manifest.json"
+          fi
+          if [ -f ./release-apks/obtainium.json ]; then
+            ASSETS+=( ./release-apks/obtainium.json )
+            echo "Including obtainium.json"
+          fi
+          if [ -f ./release-apks/downloads.html ]; then
+            ASSETS+=( ./release-apks/downloads.html )
+            echo "Including downloads.html"
+          fi
+          if [ -f ./release-apks/build_report.json ]; then
+            ASSETS+=( ./release-apks/build_report.json )
+            echo "Including build_report.json"
+          fi
+
+          if [ "${{ steps.check-release.outputs.release_exists }}" = "true" ]; then
+            echo "Uploading rebuilt assets in place and refreshing release metadata..."
+
+            # Delete superseded older-version APKs. The previous loop only deleted
+            # assets whose filename EXACTLY matched a new APK; since APK names
+            # embed the version, old versions (e.g. v2.4.0) never matched the new
+            # v2.5.0 and accumulated forever. cleanup_old_apks.py deletes any
+            # release APK sharing a {app}-{arch}- identity prefix with a new APK
+            # but with a different version.
+            : > keep_apks.txt
+            for apk in ./release-apks/*.apk; do
+              [ -f "$apk" ] || continue
+              basename "$apk" >> keep_apks.txt
+            done
+            python scripts/cleanup_old_apks.py --release latest --keep-file keep_apks.txt || \
+              echo "[WARN] cleanup_old_apks.py failed; continuing with exact-name cleanup"
+
+            # Upload new APKs and manifest with retry logic for GitHub 502 API errors
+            for i in {1..3}; do
+              gh release upload latest "${ASSETS[@]}" --clobber && break || {
+                if [ $i -lt 3 ]; then
+                  echo "[WARN] Upload failed (attempt $i/3). Retrying in 10s..."
+                  sleep 10
+                else
+                  echo "[ERROR] Upload failed after 3 attempts."
+                  exit 1
+                fi
+              }
+            done
+            gh release edit latest \
+              --title "Morphe APKs - $(date +'%Y-%m-%d %H:%M')" \
+              --notes-file release_notes.md
+          else
+            echo "Creating 'latest' release..."
+            for i in {1..3}; do
+              gh release create "latest" \
+                --title "Morphe APKs - $(date +'%Y-%m-%d %H:%M')" \
+                --notes-file release_notes.md \
+                "${ASSETS[@]}" \
+                --latest && break || {
+                if [ $i -lt 3 ]; then
+                  echo "[WARN] Create release failed (attempt $i/3). Retrying in 10s..."
+                  sleep 10
+                else
+                  echo "[ERROR] Create release failed after 3 attempts."
+                  exit 1
+                fi
+              }
+            done
+          fi
+
+          echo "Release publish step completed successfully!"
+      
+      - name: Update Repository, README & Pages Data
+        if: steps.check-apks.outputs.skip_release == 'false'
+        run: |
+          echo "Syncing Manifest, Obtainium, README, and Pages Data..."
+          mkdir -p pages/public
+          cp ./release-apks/manifest.json pages/public/manifest.json || true
+          cp ./release-apks/manifest.json ./manifest.json || true
+          cp ./release-apks/build_report.json pages/public/build_report.json || true
+          if [ -f ./release-apks/obtainium.json ]; then
+            cp ./release-apks/obtainium.json pages/public/obtainium.json || true
+            cp ./release-apks/obtainium.json ./obtainium.json || true
+          fi
+          if [ -f ./release-apks/patch_changelogs.json ]; then
+            cp ./release-apks/patch_changelogs.json pages/public/patch_changelogs.json || true
+          fi
+
+          python scripts/generate_patch_lists.py pages/public/patch_lists.json || echo "[WARN] generate_patch_lists.py failed"
+          python scripts/generate_downloads_page.py pages/public/downloads.html || echo "[WARN] generate_downloads_page.py failed"
+
+          python scripts/update_readme_obtainium.py || echo "[WARN] update_readme_obtainium.py failed"
+          
+          # Only commit if there are changes to data
+          if [[ -n $(git status -s manifest.json obtainium.json README.md arch-config.json pages/public) ]]; then
+            git config --global user.name "github-actions[bot]"
+            git config --global user.email "github-actions[bot]@users.noreply.github.com"
+            git add -f manifest.json obtainium.json README.md arch-config.json pages/public/
+            git commit -m "chore: auto-sync manifest, obtainium bundle, and README catalog" || true
+            # A request-app run may push concurrently; retry so the sync commit is not lost.
+            pushed=false
+            for attempt in 1 2 3; do
+              if git pull --rebase origin main && git push; then
+                pushed=true
+                break
+              fi
+              git rebase --abort 2>/dev/null || true
+              echo "[WARN] Sync push failed (attempt $attempt/3). Retrying in 10s..."
+              sleep 10
+            done
+            if [ "$pushed" != true ]; then
+              echo "::error::Could not push the manifest sync commit after 3 attempts."
+              exit 1
+            fi
+
+            echo "Repository and Pages data pushed successfully!"
+          else
+            echo "No changes detected, skipping push."
+          fi
+
+      - name: Display Release URL
+        if: steps.check-apks.outputs.skip_release == 'false'
+        env:
+          GITHUB_TOKEN: ${{ secrets.CUSTOM_GH_TOKEN || secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.CUSTOM_GH_TOKEN || secrets.GITHUB_TOKEN }}
+        run: |
+          release_url=$(gh release view latest --json url --jq .url)
+          echo "Release URL: $release_url"
+          echo ""
+          echo "Direct Download Links:"
+          for apk in ./release-apks/*.apk; do
+            filename=$(basename "$apk")
+            echo "- $filename: $release_url/download/$filename"
+          done
+
+      - name: Send Telegram Build Report
+        if: always()
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID || secrets.TELEGRAM_CHATID }}
+          GITHUB_TOKEN: ${{ secrets.CUSTOM_GH_TOKEN || secrets.GITHUB_TOKEN }}
+        run: |
+          python scripts/send_telegram_report.py
+
+  cleanup:
+    name: Cleanup Workflow Runs
+    needs: [build-apps, create-single-release]
+    runs-on: ubuntu-latest
+    if: always()
+    permissions:
+      actions: write
+    steps:
+      - name: Delete Old Workflow Runs
+        uses: Mattraks/delete-workflow-runs@v2
+        with:
+          retain_days: 3
+          keep_minimum_runs: 5

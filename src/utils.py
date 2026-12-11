@@ -1,0 +1,816 @@
+import json
+import os
+import re
+import shutil
+import time
+import logging
+import struct
+import zipfile
+from typing import Iterable, List, Optional
+from src import gh
+import subprocess
+from pathlib import Path
+from urllib.parse import urlparse, unquote, parse_qs, quote
+from src import session
+
+def _parseparam(s):
+    while s[:1] == ";":
+        s = s[1:]
+        end = s.find(";")
+        while end > 0 and (s.count('"', 0, end) - s.count('\\"', 0, end)) % 2:
+            end = s.find(";", end + 1)
+        if end < 0:
+            end = len(s)
+        f = s[:end]
+        yield f.strip()
+        s = s[end:]
+
+
+def parse_header(line):
+    """Parse a Content-type like header.
+    Return the main content-type and a dictionary of options.
+    """
+    parts = _parseparam(";" + line)
+    key = parts.__next__()
+    pdict = {}
+    for p in parts:
+        i = p.find("=")
+        if i >= 0:
+            name = p[:i].strip().lower()
+            value = p[i + 1 :].strip()
+            if len(value) >= 2 and value[0] == value[-1] == '"':
+                value = value[1:-1]
+                value = value.replace("\\\\", "\\").replace('\\"', '"')
+            pdict[name] = value
+    return key, pdict
+
+def find_file(files: list[Path], prefix: str = None, suffix: str = None, contains: str = None, exclude: list = None) -> Path | None:
+    """Find a file with various matching criteria"""
+    if exclude is None:
+        exclude = []
+    
+    for file in files:
+        # Skip excluded patterns
+        if any(excl.lower() in file.name.lower() for excl in exclude):
+            continue
+            
+        # Check all criteria
+        matches = True
+        
+        if prefix and not file.name.startswith(prefix):
+            matches = False
+            
+        if suffix and not file.name.endswith(suffix):
+            matches = False
+            
+        if contains and contains.lower() not in file.name.lower():
+            matches = False
+            
+        if matches:
+            return file
+    
+    # If not found with exclude, try without exclude (for fallback)
+    if exclude:
+        for file in files:
+            matches = True
+            
+            if prefix and not file.name.startswith(prefix):
+                matches = False
+                
+            if suffix and not file.name.endswith(suffix):
+                matches = False
+                
+            if contains and contains.lower() not in file.name.lower():
+                matches = False
+                
+            if matches:
+                return file
+    
+    return None
+
+def _find_build_tool(name: str) -> str | None:
+    """Locate a tool from the Android build-tools, preferring PATH."""
+    on_path = shutil.which(name)
+    if on_path:
+        return on_path
+
+    repo_bin = Path(__file__).resolve().parent.parent / "bin"
+    sdk_roots = [
+        str(repo_bin),
+        "/usr/local/lib/android/sdk",  # GitHub Actions runner default
+        os.environ.get("ANDROID_HOME"),
+        os.environ.get("ANDROID_SDK_ROOT"),
+    ]
+
+    for root in sdk_roots:
+        if not root:
+            continue
+        build_tools_dir = Path(root) / "build-tools"
+        if not build_tools_dir.exists():
+            continue
+        versions = sorted(build_tools_dir.iterdir(), reverse=True)
+        for version_dir in versions:
+            tool_path = version_dir / name
+            if tool_path.exists() and tool_path.is_file():
+                try:
+                    if not os.access(tool_path, os.X_OK):
+                        os.chmod(tool_path, 0o755)
+                except Exception:
+                    pass
+                return str(tool_path)
+
+    return None
+
+def find_aapt() -> str | None:
+    return _find_build_tool("aapt2") or _find_build_tool("aapt")
+
+def find_apksigner() -> str | None:
+    apksigner = _find_build_tool("apksigner")
+    if not apksigner:
+        logging.error(
+            "No apksigner found. Install Android SDK build-tools and either put "
+            "apksigner on PATH or set ANDROID_HOME/ANDROID_SDK_ROOT."
+        )
+    return apksigner
+
+def find_zipalign() -> str | None:
+    """zipalign ships in the same Android build-tools as apksigner."""
+    return _find_build_tool("zipalign")
+
+def run_process(
+    command: List[str],
+    cwd: Optional[Path] = None,
+    capture: bool = False,
+    stream: bool = False,
+    silent: bool = False,
+    check: bool = True,
+    shell: bool = False
+) -> Optional[str]:
+    process = subprocess.Popen(
+        command,
+        cwd=str(cwd) if cwd else None,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        shell=shell
+    )
+
+    output_lines = []
+
+    try:
+        for line in iter(process.stdout.readline, ''):
+            if line:
+                if not silent:
+                    print(line.rstrip(), flush=True)
+                if capture:
+                    output_lines.append(line)
+        process.stdout.close()
+        return_code = process.wait()
+
+        output = ''.join(output_lines).strip() if capture else None
+
+        if check and return_code != 0:
+            # Include captured output so callers can diagnose and optionally retry.
+            raise subprocess.CalledProcessError(return_code, command, output=output)
+
+        return output
+
+    except FileNotFoundError as e:
+        # Let callers handle this (e.g., fallback to another tool).
+        raise e
+    except Exception as e:
+        # Do not exit() here; callers (workflow) may want to retry with a different
+        # version/source or emit a clearer error message.
+        raise e
+
+# Every ABI that shows up in real APKs. Kept explicit so a target can name
+# exactly what it wants to keep.
+KNOWN_ABIS = ("arm64-v8a", "armeabi-v7a", "armeabi", "x86", "x86_64", "riscv64")
+
+def strip_apk_abis(apk_path: Path, keep: Iterable[str]) -> None:
+    """Remove native libraries for every ABI except the ones in `keep`.
+
+    zip exits with "Nothing to do" when no pattern matches, which is expected
+    for APKs that only carry one ABI, so the exit code is ignored and the
+    archive is listed afterwards to report what actually remains.
+    """
+    dropped = [abi for abi in KNOWN_ABIS if abi not in keep]
+    if not dropped:
+        logging.info(f"{apk_path.name} keeping all ABIs ({', '.join(keep)})")
+        return
+    patterns = []
+    for abi in dropped:
+        patterns.extend([f"lib/{abi}/*", f"lib/{abi}/**"])
+    try:
+        run_process(["zip", "--delete", str(apk_path), *patterns], silent=True, check=False)
+    except FileNotFoundError:
+        logging.warning(f"zip is not installed; skipping ABI stripping of {apk_path.name}")
+        return
+
+    try:
+        with zipfile.ZipFile(apk_path) as archive:
+            remaining = sorted({
+                name.split("/")[1]
+                for name in archive.namelist()
+                if name.startswith("lib/") and name.count("/") >= 2
+            })
+    except zipfile.BadZipFile:
+        logging.warning(f"Could not read {apk_path.name} to verify ABI stripping")
+        return
+
+    leftover = [abi for abi in remaining if abi in dropped]
+    if leftover:
+        logging.warning(f"{apk_path.name} still carries other ABIs: {', '.join(leftover)}")
+    elif remaining:
+        logging.info(f"{apk_path.name} native libraries: {', '.join(remaining)}")
+
+def find_files(files: list[Path], prefix: str = None, suffix: str = None, contains: str = None, exclude: list = None) -> list[Path]:
+    exclude = exclude or []
+    matches = []
+    for file in files:
+        name = file.name.lower()
+        if prefix and not name.startswith(prefix.lower()):
+            continue
+        if suffix and not name.endswith(suffix.lower()):
+            continue
+        if contains and contains.lower() not in name:
+            continue
+        if exclude and any(x.lower() in name for x in exclude):
+            continue
+        matches.append(file)
+    return matches
+
+def normalize_version(version: str) -> list[int]:
+    parts = version.split('.')
+    normalized = []
+    for part in parts:
+        match = re.match(r'(\d+)', part)
+        if match:
+            normalized.append(int(match.group(1)))
+        else:
+            normalized.append(0)
+    
+    # Include build number in comparison for versions like "6.6 build 002"
+    build_match = re.search(r'build\s+(\d+)', version, re.IGNORECASE)
+    if build_match:
+        normalized.append(int(build_match.group(1)))
+    
+    # Also check for parentheses format like "32.30.0(1575420)"
+    paren_match = re.search(r'\((\d+)\)$', version)
+    if paren_match:
+        normalized.append(int(paren_match.group(1)))
+    
+    return normalized
+
+def strip_arch_suffix(version: str) -> str:
+    """Strip a trailing ABI/arch tag from a CLI version string.
+
+    Some patch sources report per-ABI versions like
+    ``18.2.4.969776716-lite_beta-armeabi-v7a``. The suffix must not leak
+    into filenames, manifests, or reports — it breaks version extraction
+    (Obtainium would read ``7a``) and makes identical releases look
+    different. The full string is still used for download lookups.
+    """
+    if not version:
+        return version
+    return re.sub(
+        r"-(arm64-v8a|armeabi-v7a|armeabi|x86_64|x86|universal|noarch)$",
+        "",
+        version.strip(),
+        flags=re.IGNORECASE,
+    )
+
+def is_version_compatible(actual: str, target: str | None) -> bool:
+    """Check if actual APK version is compatible with the requested target version.
+
+    Rejects mismatched minor/patch versions (e.g. 21.16.249 vs 21.16.256).
+    Accepts identical versions, build/release suffixes (e.g. 4.9.49-googleplay vs 4.9.49),
+    parenthetical builds (e.g. 32.30.0(1575420) vs 32.30.0), and stripped arch tags.
+    """
+    if not target or target.strip().lower() in ("", "latest"):
+        return True
+    if not actual:
+        return False
+
+    def clean_v(v: str) -> str:
+        v = v.strip().lstrip("vV")
+        v = re.sub(r"\(.*?\)$", "", v)
+        v = strip_arch_suffix(v)
+        v = re.sub(r"\s*([\-–—+_])\s*", r"\1", v)
+        return v.strip().lower()
+
+    c_act = clean_v(actual)
+    c_tgt = clean_v(target)
+
+    if c_act == c_tgt:
+        return True
+
+    # Check variant suffixes (e.g. 4.9.49-googleplay vs 4.9.49, 1.0.0-release vs 1.0.0, or 350.8 - Stable vs 350.8)
+    for sep in ("-", "+", "_", " "):
+        if c_act.startswith(c_tgt + sep):
+            return True
+        if c_tgt.startswith(c_act + sep):
+            return True
+
+    return False
+
+def get_apk_manifest_info(apk_path: str | Path) -> dict:
+    """Extract package, versionName, and versionCode from an APK's AndroidManifest.xml.
+
+    Parses compiled binary XML (AXML) directly in pure Python without external dependencies.
+    Returns a dict with 'package', 'versionName', 'versionCode' keys, or empty dict on error.
+    """
+    apk_file = Path(apk_path)
+    if not apk_file.exists() or not apk_file.is_file():
+        return {}
+
+    try:
+        with zipfile.ZipFile(apk_file, "r") as z:
+            if "AndroidManifest.xml" not in z.namelist():
+                return {}
+            d = z.read("AndroidManifest.xml")
+    except Exception as e:
+        logging.debug(f"get_apk_manifest_info: failed to read zip {apk_file}: {e}")
+        return {}
+
+    if len(d) < 8:
+        return {}
+
+    magic, _ = struct.unpack("<II", d[:8])
+    if magic != 0x00080003:  # RES_XML_TYPE
+        return {}
+
+    offset = 8
+    strings = []
+    meta = {}
+
+    while offset < len(d):
+        if offset + 8 > len(d):
+            break
+        ctype, hsize, csize = struct.unpack("<HHI", d[offset:offset+8])
+        if csize <= 0:
+            break
+
+        if ctype == 0x0001:  # RES_STRING_POOL_TYPE
+            scnt, style_cnt, flags, s_start, sy_start = struct.unpack("<IIIII", d[offset+8:offset+28])
+            is_utf8 = bool(flags & (1 << 8))
+            str_data = offset + s_start
+            offs = [struct.unpack("<I", d[offset+28+i*4:offset+32+i*4])[0] for i in range(scnt)]
+            for o in offs:
+                pos = str_data + o
+                if is_utf8:
+                    if pos >= len(d):
+                        strings.append("")
+                        continue
+                    u16len = d[pos]
+                    pos += 1
+                    if u16len & 0x80 and pos < len(d):
+                        u16len = ((u16len & 0x7F) << 8) | d[pos]
+                        pos += 1
+                    if pos >= len(d):
+                        strings.append("")
+                        continue
+                    u8len = d[pos]
+                    pos += 1
+                    if u8len & 0x80 and pos < len(d):
+                        u8len = ((u8len & 0x7F) << 8) | d[pos]
+                        pos += 1
+                    s = d[pos:pos+u8len].decode("utf-8", errors="replace")
+                else:
+                    if pos + 2 > len(d):
+                        strings.append("")
+                        continue
+                    u16len = struct.unpack("<H", d[pos:pos+2])[0]
+                    pos += 2
+                    if u16len & 0x8000 and pos + 2 <= len(d):
+                        u16len = ((u16len & 0x7FFF) << 16) | struct.unpack("<H", d[pos:pos+2])[0]
+                        pos += 2
+                    s = d[pos:pos+u16len*2].decode("utf-16le", errors="replace")
+                strings.append(s)
+
+        elif ctype == 0x0102:  # START_TAG
+            if offset + 36 <= len(d):
+                ns_idx, name_idx, attr_start, attr_size, attr_count, id_idx, cl_idx, st_idx = struct.unpack(
+                    "<IIHHHHHH", d[offset+16:offset+36]
+                )
+                tag_name = strings[name_idx] if name_idx < len(strings) else ""
+                if tag_name == "manifest":
+                    cur = offset + 16 + attr_start
+                    for _ in range(attr_count):
+                        if cur + 20 > len(d):
+                            break
+                        ans, aname, aval_str, atype, adata = struct.unpack("<IIIIi", d[cur:cur+20])
+                        aname_str = strings[aname] if aname < len(strings) else ""
+                        if aname_str == "versionName":
+                            meta["versionName"] = strings[aval_str] if (aval_str < len(strings) and aval_str != 0xFFFFFFFF) else str(adata)
+                        elif aname_str == "versionCode":
+                            meta["versionCode"] = adata
+                        elif aname_str == "package":
+                            meta["package"] = strings[aval_str] if (aval_str < len(strings) and aval_str != 0xFFFFFFFF) else ""
+                        cur += attr_size
+                    break  # Got root manifest tag
+
+        offset += csize
+
+    if not meta.get("package"):
+        aapt = find_aapt()
+        if aapt:
+            try:
+                res = subprocess.run(
+                    [str(aapt), "dump", "badging", str(apk_file)],
+                    capture_output=True, text=True, timeout=15
+                )
+                out = res.stdout
+                pkg_m = re.search(r"package:\s+name='([^']+)'", out)
+                if pkg_m:
+                    meta["package"] = pkg_m.group(1)
+                ver_m = re.search(r"versionName='([^']+)'", out)
+                if ver_m and not meta.get("versionName"):
+                    meta["versionName"] = ver_m.group(1)
+                code_m = re.search(r"versionCode='(\d+)'", out)
+                if code_m and not meta.get("versionCode"):
+                    meta["versionCode"] = int(code_m.group(1))
+            except Exception as e:
+                logging.debug(f"get_apk_manifest_info: aapt fallback failed: {e}")
+
+    return meta
+
+cli_version_codes: dict[tuple[str, str], dict[str, int]] = {}
+
+def get_cli_version_code(package_name: str, version_name: str, arch: str = None) -> int | None:
+    """Retrieve CLI-discovered versionCode for a given package, version, and optional architecture."""
+    codes = cli_version_codes.get((package_name, version_name))
+    if not codes:
+        return None
+    if arch:
+        norm_arch = arch.upper().replace("-", "_")
+        for k, v in codes.items():
+            if k.upper().replace("-", "_") == norm_arch:
+                return v
+    # Fall back to first available arch code
+    return next(iter(codes.values()))
+
+def get_supported_versions(package_name: str, cli: str, patches: list[Path]) -> list[str]:
+    # Morphe CLI and ReVanced CLI have different list-versions syntax
+    cli_name = Path(cli).name.lower()
+    is_morphe_cli = 'morphe' in cli_name
+    is_revanced_v6_or_newer = 'revanced-cli-6' in cli_name or 'revanced-cli-7' in cli_name or 'revanced-cli-8' in cli_name
+
+    if is_morphe_cli:
+        # Morphe CLI docs officially describe `list-patches --with-packages --with-versions`
+        # (and the output tends to include more complete version information than
+        # `list-versions`, which may only show "most common" compatible versions).
+        #
+        # We still try `list-versions` first because it's lighter, but if it
+        # yields too little info we fall back to parsing `list-patches`.
+        cmd = [
+            'java', '-jar', cli,
+            'list-versions',
+            '-f', package_name
+        ]
+        for p in patches:
+            cmd.extend(['--patches', str(p)])
+    elif is_revanced_v6_or_newer:
+        cmd = [
+            'java', '-jar', cli,
+            'list-versions',
+            '-f', package_name
+        ]
+        for p in patches:
+            cmd.extend(['-p', str(p)])
+        cmd.append('-b')
+    else:
+        # ReVanced CLI: pass patches as positional arg
+        cmd = [
+            'java', '-jar', cli,
+            'list-versions',
+            '-f', package_name
+        ]
+        for p in patches:
+            cmd.append(str(p))
+
+    # We want the raw output even if the CLI returns a non-zero exit code (bad
+    # args, missing patches, etc.) so we can decide what to do.
+    output = run_process(cmd, capture=True, silent=True, check=False)
+
+    if not output:
+        logging.warning("No output returned from list-versions command")
+        return []
+
+    lines = output.splitlines()
+    logging.info(f"CLI raw output lines: {lines}")
+
+    # Detect CLI error/usage output (wrong syntax, unrecognized args, etc.)
+    first_line = lines[0].strip().lower()
+    if 'usage:' in first_line or 'unmatched argument' in first_line or 'error' in first_line:
+        logging.warning("CLI returned error/usage output, cannot determine version")
+        return []
+
+    if len(lines) <= 2:
+        logging.warning("Output has no version lines")
+        return []
+
+    versions = []
+    for line in lines[2:]:
+        line = line.strip()
+        if line and 'Any' not in line:
+            # Parse version - may include "build XXX" suffix
+            # Format: "6.6 build 002" or "32.30.0(1575420)" or just "6.6"
+            parts = line.split()
+            if parts:
+                version = parts[0]
+                # Validate it looks like a version (starts with a digit)
+                if not version[0].isdigit():
+                    continue
+                # Check if next parts are "build XXX"
+                if len(parts) >= 3 and parts[1].lower() == 'build':
+                    version = f"{parts[0]} build {parts[2]}"
+                versions.append(version)
+
+                # Check for [versionCodes: ARM64_V8A=9441, ARMEABI_V7A=9441, ...]
+                vc_match = re.search(r'versionCodes:\s*([^\]]+)', line)
+                if vc_match:
+                    codes = {}
+                    for item in vc_match.group(1).split(','):
+                        if '=' in item:
+                            k, v = item.split('=', 1)
+                            try:
+                                codes[k.strip().lower()] = int(v.strip())
+                            except ValueError:
+                                pass
+                    if codes:
+                        cli_version_codes[(package_name, version)] = codes
+                        if parts[0] != version:
+                            cli_version_codes[(package_name, parts[0])] = codes
+
+    # If Morphe CLI only returned a tiny "most common" list (or nothing),
+    # attempt to derive a fuller candidate set from `list-patches`.
+    if is_morphe_cli and len(versions) <= 1:
+        try:
+            alt_cmd = [
+                "java", "-jar", cli,
+                "list-patches",
+                "--with-packages",
+                "--with-versions"
+            ]
+            for p in patches:
+                alt_cmd.extend(['--patches', str(p)])
+            alt_out = run_process(alt_cmd, capture=True, silent=True, check=False) or ""
+            derived: list[str] = []
+            for ln in alt_out.splitlines():
+                if package_name not in ln:
+                    continue
+                # Grab any versions mentioned on the same line as the package name.
+                for m in re.finditer(r"\d+(?:\.\d+)+(?:\(\d+\))?", ln):
+                    derived.append(m.group(0))
+            if derived:
+                versions.extend(derived)
+        except Exception:
+            pass
+
+    if not versions:
+        logging.warning("No supported versions found")
+        return []
+
+    # Sort highest -> lowest.
+    versions = sorted(set(versions), key=normalize_version, reverse=True)
+    logging.info(f"CLI parsed versions: {versions}")
+    return versions
+
+
+def extract_filename(response, fallback_url=None) -> str:
+    cd = response.headers.get('content-disposition')
+    if cd:
+        _, params = parse_header(cd)
+        filename = params.get('filename') or params.get('filename*')
+        if filename:
+            return unquote(filename)
+
+    parsed = urlparse(response.url)
+    query_params = parse_qs(parsed.query)
+    rcd = query_params.get('response-content-disposition')
+    if rcd:
+        _, params = parse_header(unquote(rcd[0]))
+        filename = params.get('filename') or params.get('filename*')
+        if filename:
+            return unquote(filename)
+
+    path = urlparse(fallback_url or response.url).path
+    return unquote(Path(path).name)
+
+def gh_api_request(endpoint: str) -> dict:
+    """Make a GitHub API request using the 'gh' CLI or HTTP session fallback."""
+    clean_endpoint = endpoint.lstrip("/")
+    env = os.environ.copy()
+    if "GITHUB_TOKEN" in env and "GH_TOKEN" not in env:
+        env["GH_TOKEN"] = env["GITHUB_TOKEN"]
+        
+    try:
+        result = subprocess.run(
+            ["gh", "api", clean_endpoint],
+            capture_output=True,
+            text=True,
+            env=env,
+            check=True
+        )
+        return json.loads(result.stdout)
+    except Exception as e:
+        # Fallback to HTTP request via session
+        url = f"https://api.github.com/{clean_endpoint}"
+        headers = {
+            "Accept": "application/vnd.github+json",
+            "User-Agent": "Morphe-AutoBuilds/1.0"
+        }
+        token = env.get("GH_TOKEN") or env.get("GITHUB_TOKEN")
+        if token:
+            headers["Authorization"] = f"Bearer {token}"
+        try:
+            resp = session.get(url, headers=headers, timeout=30)
+            resp.raise_for_status()
+            return resp.json()
+        except Exception as http_err:
+            logging.debug(f"gh api and http fallback failed for {endpoint}: gh={e}, http={http_err}")
+            raise e
+
+
+def fetch_json(url: str, headers: dict | None = None) -> dict | list:
+    response = session.get(url, headers=headers or {})
+    response.raise_for_status()
+    return response.json()
+
+
+def normalize_source_entry(entry: dict) -> dict:
+    provider = (entry.get("provider") or "github").lower().strip()
+    tag = (entry.get("tag") or "latest").strip() or "latest"
+
+    if provider in ("github", "codeberg"):
+        user = (entry.get("user") or "").strip()
+        repo = (entry.get("repo") or "").strip()
+        if not user or not repo:
+            raise ValueError(f"{provider} source entries require user and repo")
+        return {
+            "provider": provider,
+            "tag": tag,
+            "user": user,
+            "repo": repo,
+            "identity": f"{user}/{repo}",
+        }
+
+    if provider == "gitlab":
+        project = (entry.get("project") or "").strip()
+        if not project:
+            raise ValueError("gitlab source entries require project")
+        return {
+            "provider": provider,
+            "tag": tag,
+            "project": project,
+            "identity": project,
+        }
+
+    raise ValueError(f"Unsupported source provider: {provider}")
+
+
+def normalize_release(tag_name: str, published_at: str, assets: list[dict]) -> dict:
+    return {
+        "tag_name": tag_name or "?",
+        "published_at": published_at or "?",
+        "assets": [
+            {
+                "name": asset.get("name", ""),
+                "browser_download_url": asset.get("browser_download_url")
+                or asset.get("direct_asset_url")
+                or asset.get("url", ""),
+            }
+            for asset in assets
+            if asset.get("name")
+        ],
+    }
+
+
+def detect_release(entry: dict) -> dict:
+    normalized = normalize_source_entry(entry)
+    provider = normalized["provider"]
+
+    if provider == "github":
+        release = detect_github_release(normalized["user"], normalized["repo"], normalized["tag"])
+        return normalize_release(
+            release.get("tag_name"),
+            release.get("published_at") or release.get("created_at"),
+            release.get("assets") or [],
+        )
+
+    if provider == "gitlab":
+        return detect_gitlab_release(normalized["project"], normalized["tag"])
+
+    if provider == "codeberg":
+        return detect_codeberg_release(normalized["user"], normalized["repo"], normalized["tag"])
+
+    raise ValueError(f"Unsupported source provider: {provider}")
+
+
+def detect_gitlab_release(project: str, tag: str) -> dict:
+    encoded = quote(project, safe="")
+    if tag == "latest":
+        data = fetch_json(f"https://gitlab.com/api/v4/projects/{encoded}/releases/permalink/latest")
+    elif tag in ("", "dev", "prerelease"):
+        releases = fetch_json(f"https://gitlab.com/api/v4/projects/{encoded}/releases")
+        if not isinstance(releases, list) or not releases:
+            raise ValueError(f"No releases found for GitLab project {project}")
+        data = releases[0]
+    else:
+        data = fetch_json(f"https://gitlab.com/api/v4/projects/{encoded}/releases/{quote(tag, safe='')}")
+
+    if not isinstance(data, dict):
+        raise ValueError(f"Unexpected GitLab release response shape for {project}/{tag}")
+    assets = (data.get("assets") or {}).get("links") or []
+    return normalize_release(data.get("tag_name"), data.get("released_at"), assets)
+
+
+def detect_codeberg_release(user: str, repo: str, tag: str) -> dict:
+    base = f"https://codeberg.org/api/v1/repos/{user}/{repo}/releases"
+    if tag == "latest":
+        data = fetch_json(f"{base}/latest")
+    elif tag in ("", "dev", "prerelease"):
+        releases = fetch_json(base)
+        if not isinstance(releases, list) or not releases:
+            raise ValueError(f"No releases found for Codeberg repo {user}/{repo}")
+        data = releases[0]
+    else:
+        data = fetch_json(f"{base}/tags/{quote(tag, safe='')}")
+
+    if not isinstance(data, dict):
+        raise ValueError(f"Unexpected Codeberg release response shape for {user}/{repo}/{tag}")
+    return normalize_release(data.get("tag_name"), data.get("published_at"), data.get("assets") or [])
+
+def detect_github_release(user: str, repo: str, tag: str) -> dict:
+    # Small sleep to avoid hammering the API and mitigate transient 401s
+    time.sleep(1)
+
+    max_retries = 3
+    for attempt in range(max_retries):
+        try:
+            # Prefer 'gh' CLI as it handles tokens more robustly in Actions environment
+            if attempt < 2:
+                logging.info(f"Fetching release {tag} for {user}/{repo} (attempt {attempt + 1})...")
+                
+                if tag == "latest":
+                    data = gh_api_request(f"repos/{user}/{repo}/releases/latest")
+                    return data
+                elif tag in ["", "dev", "prerelease"]:
+                    data = gh_api_request(f"repos/{user}/{repo}/releases")
+                    if not isinstance(data, list):
+                        # Handle case where API might return a single object (unlikely for /releases)
+                        data = [data]
+                        
+                    if not data:
+                        raise ValueError(f"No releases found for {user}/{repo}")
+                    
+                    if tag == "":
+                        release = max(data, key=lambda x: x['created_at'])
+                    elif tag == "dev":
+                        devs = [r for r in data if 'dev' in r['tag_name'].lower()]
+                        if not devs:
+                            raise ValueError(f"No dev release found for {user}/{repo}")
+                        release = max(devs, key=lambda x: x['created_at'])
+                    else:
+                        pres = [r for r in data if r['prerelease']]
+                        if not pres:
+                            raise ValueError(f"No prerelease found for {user}/{repo}")
+                        release = max(pres, key=lambda x: x['created_at'])
+                    return release
+                else:
+                    data = gh_api_request(f"repos/{user}/{repo}/releases/tags/{tag}")
+                    return data
+            else:
+                # Last ditch effort with PyGithub if gh CLI fails
+                logging.warning(f"Falling back to PyGithub for {user}/{repo}...")
+                repo_obj = gh.get_repo(f"{user}/{repo}")
+                if tag == "latest":
+                    release = repo_obj.get_latest_release()
+                    return release.raw_data
+                # ... other cases omitted for brevity as gh CLI is preferred ...
+                return repo_obj.get_release(tag).raw_data
+                    
+        except Exception as e:
+            if attempt < max_retries - 1:
+                wait_time = (attempt + 1) * 3
+                logging.warning(f"Attempt {attempt + 1} failed for {user}/{repo}: {e}. Retrying in {wait_time}s...")
+                time.sleep(wait_time)
+                continue
+            
+            # Special message for 401 on external repos
+            err_msg = str(e).lower()
+            if "401" in err_msg or "unauthorized" in err_msg or "bad credentials" in err_msg:
+                is_external = user.lower() not in (os.environ.get("GITHUB_REPOSITORY", "").lower())
+                if is_external:
+                    logging.error(
+                        "401 Unauthorized for external repository %s/%s. "
+                        "The default GITHUB_TOKEN in Actions cannot access private external repositories. "
+                        "If this repo is private, please use a Personal Access Token (PAT) with 'repo' scope "
+                        "stored as a secret (e.g., CUSTOM_GH_TOKEN) and update your workflow.",
+                        user, repo
+                    )
+                raise RuntimeError("Bad GitHub credentials for release lookup") from e
+            
+            logging.error(f"Error fetching release {tag} for {user}/{repo} after {max_retries} attempts: {e}")
+            raise
