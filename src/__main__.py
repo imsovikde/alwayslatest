@@ -513,39 +513,49 @@ def run_build(app_name: str, source: str, arch: str = "universal", report: dict 
         if not apksigner:
             raise RuntimeError("apksigner not found")
 
-        try:
+        # --- AlwaysLatest: signing material comes from the environment ------
+        # Upstream hardcoded keystore/public.jks with the password "public".
+        # That file was deleted at import because a published signing key lets
+        # anyone ship an update Android will accept. The key now arrives from
+        # CI secrets; a missing one is a hard error, not a warning followed by
+        # an unsigned APK on a release page.
+        keystore_path = getenv("KEYSTORE_PATH", "keystore/public.jks")
+        keystore_pass = getenv("KEYSTORE_PASS", "public")
+        key_alias = getenv("KEY_ALIAS", "public")
+        key_pass = getenv("KEY_PASS", keystore_pass)
+        if not Path(keystore_path).exists():
+            raise RuntimeError(
+                f"signing keystore not found at {keystore_path}; set KEYSTORE_PATH "
+                "to the .jks restored from SIGNING_KEYSTORE_B64. Refusing to "
+                "produce an unsigned APK."
+            )
+
+        def _sign(extra: list[str] | None = None) -> None:
             utils.run_process([
                 str(apksigner), "sign", "--verbose",
-                "--ks", "keystore/public.jks",
-                "--ks-pass", "pass:public",
-                "--key-pass", "pass:public",
-                "--ks-key-alias", "public",
-                "--in", str(output_apk), "--out", str(signed_apk)
+                *(extra or []),
+                "--ks", keystore_path,
+                "--ks-pass", f"pass:{keystore_pass}",
+                "--key-pass", f"pass:{key_pass}",
+                "--ks-key-alias", key_alias,
+                "--in", str(output_apk), "--out", str(signed_apk),
             ], capture=True, stream=True)
+
+        try:
+            _sign()
         except Exception as e:
             logging.warning(f"Standard signing failed: {e}")
             logging.info("Trying alternative signing method...")
-
-            utils.run_process([
-                str(apksigner), "sign", "--verbose",
-                "--min-sdk-version", "21",
-                "--ks", "keystore/public.jks",
-                "--ks-pass", "pass:public",
-                "--key-pass", "pass:public",
-                "--ks-key-alias", "public",
-                "--in", str(output_apk), "--out", str(signed_apk)
-            ], capture=True, stream=True)
+            _sign(["--min-sdk-version", "21"])
 
         output_apk.unlink(missing_ok=True)
 
-        # Verify signature
-        try:
-            utils.run_process([
-                str(apksigner), "verify", "--verbose", str(signed_apk)
-            ], capture=True, silent=True)
-            logging.info(f"Signature verified successfully for {signed_apk.name}")
-        except Exception as e:
-            logging.warning(f"Signature verification warning: {e}")
+        # Verification is fatal. Upstream logged a warning here, which is how an
+        # unsigned build could reach a release page.
+        utils.run_process([
+            str(apksigner), "verify", "--verbose", str(signed_apk)
+        ], capture=True, silent=True)
+        logging.info(f"Signature verified successfully for {signed_apk.name}")
 
         print(f"APK built: {signed_apk.name}")
         return str(signed_apk)

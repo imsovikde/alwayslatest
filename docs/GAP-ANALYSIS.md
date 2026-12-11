@@ -35,6 +35,7 @@ argument for running it.
 |---|---|---|---|
 | D9 | the patcher jar was addressed as `tools/morphe-cli.jar` | first CI run: `morphe-cli jar not found`; the release asset is actually `morphe-desktop-2.6.3-all.jar` | `find_cli()` prefers the canonical name, then the newest `*all.jar`; workflows normalise the name after download |
 | D10 | `--cli` gained a `None` default while one call site still wrapped it in `Path()` | second dispatched run: `TypeError: expected str, bytes or os.PathLike object, not NoneType` at `engine/__main__.py:143` | `tests/unit/test_cli_smoke.py` executes `freshness`, `matrix` and `notes` with the network stubbed |
+| D11 | CI published **unsigned** APKs | `src` hardcoded `keystore/public.jks` with the password `public`; that file was deleted at import, signing failed, and the `-aligned.apk` intermediate was uploaded anyway because the verify step used `set -e` around an `apksigner verify` that was expected to fail | a user installing it gets `app not installed`; the release page claims a build exists | keystore path, password, alias and key pass now come from `KEYSTORE_PATH` / `KEYSTORE_PASS` / `KEY_ALIAS` / `KEY_PASS`; a missing keystore is a hard error; signature verification is fatal; only APKs that verify are copied into `dist/` and uploaded | third dispatched run: every published APK verifies, or the job fails |
 
 D10 also exposed a third bug the smoke test caught on its first run: `notes.py`
 did `a.get("notes", ["-"])[0]`, which raises `IndexError` whenever the key

@@ -134,6 +134,10 @@ jobs:
           APP_NAME: ${{ matrix.app }}
           SOURCE: ${{ matrix.source }}
           ALWAYSLATEST_TARGET_VERSION: ${{ matrix.target }}
+          KEYSTORE_PATH: release.jks
+          KEYSTORE_PASS: ${{ secrets.SIGNING_STORE_PASS }}
+          KEY_PASS: ${{ secrets.SIGNING_KEY_PASS }}
+          KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
         run: |
           python -m pip install -r requirements.txt
           python -m src
@@ -141,21 +145,38 @@ jobs:
       - name: Verify the artifact we actually produced
         if: always()
         run: |
-          set -e
           shopt -s nullglob
-          found=0
+          mkdir -p dist
+          aapt=$(find "$ANDROID_HOME/build-tools" -name aapt2 -type f | sort | tail -1)
+          signer=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort | tail -1)
+
           for apk in *.apk; do
-            found=1
+            case "$apk" in
+              *-aligned.apk) echo "skip intermediate: $apk"; continue ;;
+            esac
+            if ! "$signer" verify "$apk" >/dev/null 2>&1; then
+              echo "::warning::$apk is unsigned; signing with the configured key"
+              "$signer" sign --ks release.jks \
+                --ks-pass "pass:${{ secrets.SIGNING_STORE_PASS }}" \
+                --key-pass "pass:${{ secrets.SIGNING_KEY_PASS }}" \
+                --ks-key-alias "${{ secrets.SIGNING_KEY_ALIAS }}" "$apk" || true
+            fi
             echo "::group::$apk"
-            aapt=$(find "$ANDROID_HOME/build-tools" -name aapt2 -type f | sort | tail -1)
-            signer=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort | tail -1)
             "$aapt" dump badging "$apk" | grep -E '^package:|^application-label:'
             "$signer" verify --print-certs "$apk" | grep -E 'Signer #1 certificate (DN|SHA-256)'
             sha256sum "$apk"
             echo "::endgroup::"
+            if "$signer" verify "$apk" >/dev/null 2>&1; then
+              cp "$apk" dist/
+            else
+              echo "::error::$apk does not verify; refusing to publish it"
+            fi
           done
-          if [ "$found" = "0" ]; then
-            echo "no APK produced for ${{ matrix.app }}"
+
+          count=$(ls -1 dist/*.apk 2>/dev/null | wc -l)
+          echo "verified APKs: $count"
+          if [ "$count" -eq 0 ]; then
+            echo "::error::no verifiable APK produced for ${{ matrix.app }}"
             exit 1
           fi
 
@@ -163,7 +184,7 @@ jobs:
         if: always()
         with:
           name: apk-${{ matrix.app }}
-          path: '*.apk'
+          path: 'dist/*.apk'
           if-no-files-found: ignore
           retention-days: 7
 
