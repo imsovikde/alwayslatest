@@ -71,38 +71,83 @@ def _failed_patch_names() -> list[str]:
     return list(data.get(getenv("APP_NAME") or "", []))
 
 
-def _record_failed_patches(app_name: str, output: str):
-    """Scan CLI output for failed patches and record them."""
-    if not output:
-        return
-    failed_patches = []
-    # Match lines like "FAILED: Disable email confirmation dialog" or "Failed to apply patch: ..."
-    for line in output.splitlines():
-        match = re.search(r'(?:FAILED:\s+|Failed to apply patch:\s*)(.+?)$', line, re.IGNORECASE)
+#: What the patcher says about each patch: "INFO: Applied: Seekbar" and
+#: "ERROR: Failed: Seekbar". Counting them is the only measured signal of
+#: whether a run applied anything. The previous matcher looked for "FAILED:"
+#: and therefore never matched the CLI's real wording.
+_PATCH_APPLIED_RE = re.compile(r"INFO: Applied: (.+?)\s*$")
+_PATCH_FAILED_RE = re.compile(
+    r"(?:ERROR: Failed|FAILED|Failed to apply patch):\s*(.+?)\s*$", re.IGNORECASE
+)
+
+#: A forced run points the bundle's fingerprints at a release the bundle was
+#: not written against, so some patches will miss. That is expected. Applying a
+#: handful and losing the rest is not a patched app, it is an unpatched app with
+#: a new version number.
+#:
+#: Measured on 2026-12-11, YouTube: 21.49.127 forced applied 8 of 134 patches
+#: (6%) while its bundle ceiling 21.35.448 applied 132 of 258 (51%). That run
+#: happened to abort while rebuilding resources a skipped patch was supposed to
+#: add, so the fallback fired by luck. A slightly different failure would have
+#: published a 6%-patched APK labelled BUILD at the newest version.
+FORCE_MIN_APPLIED_RATIO = 0.35
+
+
+def _patch_results(output: str) -> tuple[list[str], list[str]]:
+    """Patches the CLI reported as applied and as failed, deduplicated.
+
+    Both bundles passed on the command line contribute lines for the same
+    patch, so a raw count would double every number.
+    """
+    applied: dict[str, None] = {}
+    failed: dict[str, None] = {}
+    for line in (output or "").splitlines():
+        match = _PATCH_APPLIED_RE.search(line)
         if match:
-            patch_name = match.group(1).strip()
-            # Avoid recording duplicates
-            if patch_name not in failed_patches:
-                failed_patches.append(patch_name)
-    
-    if failed_patches:
-        import json
-        out_path = Path("build_records/failed_patches.json")
-        out_path.parent.mkdir(parents=True, exist_ok=True)
-        
-        # Load existing
-        data = {}
-        if out_path.exists():
-            try:
-                with open(out_path, "r", encoding="utf-8") as f:
-                    data = json.load(f)
-            except Exception:
-                pass
-                
-        # Update and save
-        data[app_name] = failed_patches
-        with open(out_path, "w", encoding="utf-8") as f:
-            json.dump(data, f, indent=2)
+            applied.setdefault(match.group(1).strip(), None)
+            continue
+        match = _PATCH_FAILED_RE.search(line)
+        if match:
+            failed.setdefault(match.group(1).strip(), None)
+    return list(applied), list(failed)
+
+
+def _forced_shortfall(applied: int, failed: int) -> str | None:
+    """Why a forced result must not be published, or ``None`` if it may.
+
+    Silence is not evidence of success and it is not evidence of failure: a CLI
+    that prints no per-patch lines (a different patcher, a changed log format)
+    yields ``None``, and the rebuild's own result decides.
+    """
+    total = applied + failed
+    if total == 0:
+        return None
+    ratio = applied / total
+    if ratio >= FORCE_MIN_APPLIED_RATIO:
+        return None
+    return (
+        f"the forced build applied {applied} of {total} patches ({ratio:.0%}); "
+        f"the bundle's fingerprints do not match this release, so the result "
+        f"would be an unpatched app carrying the newest version number"
+    )
+
+
+def _record_failed_patches(app_name: str, output: str):
+    """Record the patches the CLI reported as failed for this app."""
+    failed_patches = _patch_results(output)[1]
+    if not failed_patches:
+        return
+
+    out_path = Path("build_records/failed_patches.json")
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    data = {}
+    if out_path.exists():
+        try:
+            data = json.loads(out_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            data = {}
+    data[app_name] = failed_patches
+    out_path.write_text(json.dumps(data, indent=2), encoding="utf-8")
             
 
 def run_build(app_name: str, source: str, arch: str = "universal", report: dict = None) -> str:
@@ -472,6 +517,22 @@ def run_build(app_name: str, source: str, arch: str = "universal", report: dict 
                 ])
                 output = utils.run_process(morphe_cmd, capture=True, stream=True)
                 _record_failed_patches(app_name, output)
+                applied_names, failed_names = _patch_results(output)
+                _set_outcome(
+                    patches_applied=len(applied_names),
+                    patches_failed=len(failed_names),
+                    patches_total=len(applied_names) + len(failed_names),
+                )
+                if getenv("ALWAYSLATEST_FORCE") == "1":
+                    shortfall = _forced_shortfall(len(applied_names), len(failed_names))
+                    if shortfall:
+                        # Do not sign, do not publish. Exit 4 so the workflow
+                        # falls back to the bundle's ceiling and states why.
+                        logging.error(f"[alwayslatest] refusing forced result: {shortfall}")
+                        input_apk.unlink(missing_ok=True)
+                        output_apk.unlink(missing_ok=True)
+                        _set_outcome(status="PATCH_FAILED", target=ver, reason=shortfall)
+                        raise SystemExit(4)
             else:
                 logging.info("Using ReVanced patching system...")
                 cli_name = Path(cli).name.lower()

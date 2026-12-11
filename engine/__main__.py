@@ -267,6 +267,18 @@ def cmd_notes(args: argparse.Namespace) -> int:
             existing = raw
         if not existing:
             print(f"no existing release assets at {args.existing}")
+        else:
+            # `gh release view --json assets` names the size `size`, not
+            # `size_bytes`, and it also lists the audit files. Passing those
+            # through rendered every held APK with a size of "-".
+            existing = [
+                {
+                    "name": item["name"],
+                    "size_bytes": item.get("size_bytes") or item.get("size"),
+                }
+                for item in existing
+                if item.get("name") and item["name"].lower().endswith(".apk")
+            ]
 
     body = render_release_notes(payload, artifacts=artifacts, existing=existing)
     Path(args.out).write_text(body, encoding="utf-8")
@@ -288,10 +300,22 @@ def cmd_apply_outcomes(args: argparse.Namespace) -> int:
 
     directory = Path(args.outcomes)
     outcomes: list[dict] = []
+    forced: dict[str, dict] = {}
     if directory.is_dir():
+        # Attempt 1 of a forced run writes ``forced-<app>.json`` before the job
+        # falls back, because attempt 2 overwrites the plain outcome. Without
+        # this the gap is published with no measured reason.
+        for path in sorted(directory.glob("forced-*.json")):
+            data = load_json(path)
+            if isinstance(data, dict) and data.get("app"):
+                forced[data["app"]] = data
         for path in sorted(directory.glob("*.json")):
+            if path.name.startswith("forced-"):
+                continue
             data = load_json(path)
             if isinstance(data, dict):
+                if data.get("app") and data["app"] in forced:
+                    data = {**data, "forced": forced[data["app"]]}
                 outcomes.append(data)
             else:
                 print(f"ignoring unreadable outcome: {path}")

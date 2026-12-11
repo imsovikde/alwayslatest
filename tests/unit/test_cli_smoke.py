@@ -277,3 +277,55 @@ def test_failed_app_never_claims_a_build(monkeypatch, tmp_path) -> None:
     assert row["built_at"] is None
     assert row["previous_version"] == "6.98.4"
     assert row["behind"] is None, "no ceiling means no measured gap, not zero"
+
+
+def test_existing_release_assets_use_the_shape_gh_returns(monkeypatch, tmp_path) -> None:
+    """``gh release view --json assets`` calls the size ``size``.
+
+    Passing it straight through rendered every held APK with a size of "-",
+    and it also listed freshness.json and RELEASE_NOTES.md as if they were
+    builds. The 2026-12-11 body announced "no APK was attached" above a release
+    holding two, which is the same class of error.
+    """
+    from engine.freshness import to_json
+
+    payload = to_json(
+        [
+            fm.FreshnessRecord(
+                app="youtube",
+                package="com.google.android.youtube",
+                arch="universal",
+                status=fm.STATUS_SKIP,
+                public={"version": "21.49.127"},
+                ceiling={"max_version": "21.35.448"},
+            )
+        ],
+        generated_at="2026-12-12T00:00:00Z",
+    )
+    source = tmp_path / "freshness.json"
+    source.write_text(json.dumps(payload), encoding="utf-8")
+
+    existing = tmp_path / "existing.json"
+    existing.write_text(
+        json.dumps(
+            {
+                "assets": [
+                    {"name": "youtube-universal-morphe-v21.35.448.apk", "size": 200_929_369},
+                    {"name": "freshness.json", "size": 4096},
+                    {"name": "RELEASE_NOTES.md", "size": 2048},
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    notes = tmp_path / "notes.md"
+    assert cli.main(
+        ["notes", "--in", str(source), "--existing", str(existing), "--out", str(notes)]
+    ) == 0
+    body = notes.read_text(encoding="utf-8")
+
+    assert "## Held in the release, not rebuilt this run" in body
+    assert "youtube-universal-morphe-v21.35.448.apk" in body
+    assert "191.6 MB" in body, "the size comes from gh's `size`, not `size_bytes`"
+    assert "freshness.json" not in body.split("## Held in the release")[1].split("## ")[0]

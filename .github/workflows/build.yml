@@ -173,6 +173,13 @@ jobs:
           set -e
           echo "attempt 1: target=$TARGET force=$FORCE exit=$code"
 
+          # Keep attempt 1's outcome. attempt 2 writes the same path, and
+          # without this copy the release would publish a gap with no stated
+          # reason — the forced run's measured patch counts would be lost.
+          if [ "$code" = "4" ]; then
+            cp "outcomes/outcome-$APP_NAME.json" "outcomes/forced-$APP_NAME.json" 2>/dev/null || true
+          fi
+
           if [ "$code" = "4" ] && [ -n "$FALLBACK" ] && [ "$FALLBACK" != "$TARGET" ]; then
             echo "::warning::the patches did not apply to $TARGET; falling back to $FALLBACK and publishing the gap"
             rm -f ./*.apk

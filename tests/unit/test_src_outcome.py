@@ -60,3 +60,39 @@ def test_the_outcome_file_is_what_the_workflow_reads(_isolated_outcome) -> None:
     assert written["status"] == "PATCH_FAILED"
     assert written["target"] == "21.49.127"
     assert written["app"] == "youtube"
+
+
+def test_both_bundles_reporting_the_same_patch_counts_once() -> None:
+    """The CLI is handed two bundles; each prints its own Applied:/Failed: line."""
+    output = (
+        "INFO: Applied: Seekbar\n"
+        "ERROR: Failed: Hide ads\n"
+        "INFO: Applied: Seekbar\n"
+        "ERROR: Failed: Hide ads\n"
+    )
+    applied, failed = src._patch_results(output)
+    assert applied == ["Seekbar"]
+    assert failed == ["Hide ads"]
+
+
+def test_a_lowercase_failed_line_is_still_a_failure() -> None:
+    output = "ERROR: Failed: Theme\nFailed to apply patch: Wide search bar\n"
+    assert set(src._patch_results(output)[1]) == {"Theme", "Wide search bar"}
+
+
+def test_a_forced_run_that_applies_a_handful_is_refused() -> None:
+    """YouTube 21.49.127 applied 8 of 134 on 2026-12-11; that is not patched."""
+    shortfall = src._forced_shortfall(8, 126)
+    assert shortfall is not None
+    assert "8 of 134" in shortfall
+    assert "6%" in shortfall
+
+
+def test_a_forced_run_that_applies_most_patches_is_allowed() -> None:
+    """The bundle's own ceiling applied 132 of 258 (51%) and built fine."""
+    assert src._forced_shortfall(132, 126) is None
+
+
+def test_silence_is_not_judged() -> None:
+    """A CLI that prints no per-patch lines is not evidence of a bad build."""
+    assert src._forced_shortfall(0, 0) is None

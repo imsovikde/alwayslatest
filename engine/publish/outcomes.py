@@ -101,10 +101,25 @@ def apply_outcomes(payload: dict, outcomes: Iterable[dict]) -> dict:
             row["built_version"] = built
             row["mode"] = outcome.get("mode") or "native"
             row["behind"] = v.behind_by(built, public) if built and public else None
+
+            # Prefer the measured reason the forced attempt recorded. The
+            # generic sentence hides the interesting part: how many patches the
+            # forced run actually applied before it was refused.
+            forced = outcome.get("forced") or {}
+            reason = forced.get("reason")
+            counts = ""
+            if forced.get("patches_total"):
+                counts = (
+                    f" [{forced.get('patches_applied', 0)} of "
+                    f"{forced['patches_total']} patches applied]"
+                )
             _note(
                 row,
-                f"patching {public} with --force produced no verifiable artifact; "
-                f"built {built} instead and published the gap",
+                (reason + counts if reason else None)
+                or (
+                    f"patching {public} with --force produced no verifiable artifact; "
+                    f"built {built} instead and published the gap"
+                ),
             )
 
         elif status == STATUS_SKIP:

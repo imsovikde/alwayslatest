@@ -49,7 +49,6 @@ def test_a_successful_forced_build_is_recorded_as_built() -> None:
 
 
 def test_a_forced_build_that_fell_back_publishes_the_gap_not_the_plan() -> None:
-    """The plan said 21.49.127. The job produced 21.35.448. The page says 21.35.448."""
     payload = apply_outcomes(
         _payload(),
         [
@@ -67,6 +66,36 @@ def test_a_forced_build_that_fell_back_publishes_the_gap_not_the_plan() -> None:
     assert row["built_version"] == "21.35.448"
     assert row["behind"] == "minor+14"
     assert any("21.49.127" in n for n in row["notes"])
+
+
+def test_the_gap_states_how_many_patches_the_forced_run_applied() -> None:
+    """The generic sentence hides the measurement that justified the fallback.
+
+    On 2026-12-11 the forced YouTube build applied 8 of 134 patches before the
+    rebuild aborted. "Produced no verifiable artifact" is true but does not say
+    that the artifact would have been an unpatched app with a new version.
+    """
+    payload = apply_outcomes(
+        _payload(),
+        [
+            {
+                "app": "youtube",
+                "status": "PATCH_GAP",
+                "version": "21.35.448",
+                "mode": "native",
+                "forced": {
+                    "status": "PATCH_FAILED",
+                    "reason": "the forced build applied 8 of 134 patches (6%)",
+                    "patches_applied": 8,
+                    "patches_total": 134,
+                },
+            }
+        ],
+    )
+    row = next(r for r in payload["apps"] if r["app"] == "youtube")
+    note = row["notes"][0]
+    assert "applied 8 of 134 patches" in note
+    assert "[8 of 134 patches applied]" in note
 
 
 def test_a_skip_records_no_build() -> None:
