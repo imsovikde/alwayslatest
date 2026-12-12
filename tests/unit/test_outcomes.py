@@ -98,6 +98,31 @@ def test_the_gap_states_how_many_patches_the_forced_run_applied() -> None:
     assert "[8 of 134 patches applied]" in note
 
 
+def test_a_built_outcome_is_recognised_under_its_own_name() -> None:
+    """src says BUILT; freshness says BUILD. Seven apps were lost to that gap.
+
+    Run 48908110569 produced signed APKs for chess, gboard, google-photos,
+    pocketcasts, reddit, sdmaidse and twitter, and published all seven as
+    FAILED with the reason "no attempt recorded" because "BUILT" matched no
+    branch in this function.
+    """
+    payload = apply_outcomes(
+        _payload(),
+        [
+            {
+                "app": "youtube",
+                "status": "BUILT",
+                "version": "21.49.127",
+                "mode": "forced",
+                "reason": "no attempt recorded",
+            }
+        ],
+    )
+    row = next(r for r in payload["apps"] if r["app"] == "youtube")
+    assert row["status"] == STATUS_BUILD
+    assert row["built_version"] == "21.49.127"
+
+
 def test_a_skip_records_no_build() -> None:
     payload = apply_outcomes(
         _payload(),

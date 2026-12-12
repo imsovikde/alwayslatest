@@ -1,3 +1,4 @@
+import base64
 import re
 import logging
 import time
@@ -33,6 +34,127 @@ _CDN_BASE = "https://d.apkpure.net/b/APK"
 
 BASE = "https://apkpure.net"
 _SLEEP = 1.2
+
+# Headers that make api.pureapk.com answer with the full release list. This is
+# the APKPure app's own client; the endpoint has no Cloudflare in front of it.
+_SIGNED_HEADERS = {
+    "User-Agent": "APKPure/3.20.14 (Aegon)",
+    "x-cv": "3172506",
+    "x-sv": "30",
+    "x-abis": "arm64-v8a,armeabi-v7a,armeabi",
+    "x-gp": "1",
+    "Accept-Encoding": "gzip",
+}
+
+_SIGNED_URL_RE = re.compile(rb"https://download\.pureapk\.com/[^\x00-\x20\"'<>]+")
+_SIGNED_FN_RE = re.compile(rb"_fn=([A-Za-z0-9+/=]+)")
+_FILENAME_VERSION = re.compile(r"_v(\d{1,5}(?:\.\d{1,10}){1,4})", re.IGNORECASE)
+
+#: ABI words as they appear inside APKPure filenames.
+_ARCH_WORDS = {
+    "arm64-v8a": ("arm64", "arm64-v8a"),
+    "armeabi-v7a": ("armeabi", "armeabi-v7a", "armv7"),
+    "x86_64": ("x86_64", "x64"),
+    "x86": ("x86",),
+}
+
+
+def _signed_entries(package: str) -> list[dict]:
+    """Every release APKPure will serve, as ``{version, filename, url}``.
+
+    The mobile API answers with a protobuf, but it embeds the signed download
+    URL for each release and the URL carries ``_fn`` — the base64 of the real
+    filename, e.g. ``Discord_v357.17 - Stable_apkpure.com.xapk``. That is the
+    vendor's own name for the release, so it identifies both the version and
+    the container without needing a versionCode.
+    """
+    url = f"{_MOBILE_API_BASE}/app_version?hl=en-US&package_name={package}"
+    resp = std_requests.get(url, headers=_SIGNED_HEADERS, timeout=40)
+    if resp.status_code != 200 or not resp.content:
+        logging.debug(f"APKPure signed list: status {resp.status_code} for {package}")
+        return []
+
+    found: dict[str, dict] = {}
+    for raw_url in _SIGNED_URL_RE.findall(resp.content):
+        encoded = _SIGNED_FN_RE.search(raw_url)
+        if not encoded:
+            continue
+        try:
+            filename = base64.b64decode(
+                encoded.group(1) + b"=" * (-len(encoded.group(1)) % 4)
+            ).decode("utf-8", "replace")
+        except Exception:
+            continue
+        match = _FILENAME_VERSION.search(filename)
+        if not match:
+            continue
+        version = match.group(1)
+        # One URL per (version, container); keep the first, which is the
+        # canonical XAPK/APK the vendor lists above the mirrors.
+        key = f"{version}|{filename}"
+        if key not in found:
+            found[key] = {
+                "version": version,
+                "filename": filename,
+                "url": raw_url.decode("ascii", "replace"),
+            }
+
+    entries = sorted(
+        found.values(), key=lambda e: _normalize(e["version"]), reverse=True
+    )
+    logging.info(f"APKPure signed list: {len(entries)} releases for {package}")
+    return entries
+
+
+def signed_download_url(
+    package: str, version: str | None = None, arch: str | None = None
+) -> tuple[str, str] | None:
+    """Return ``(url, version)`` for an exact release APKPure will serve.
+
+    ``version`` is matched against the release the vendor names in the
+    filename, so a build cannot silently receive a different version. Without
+    a version the newest release is returned, which is what the "latest" retry
+    in the build path wants.
+    """
+    entries = _signed_entries(package)
+    if not entries:
+        return None
+
+    if version:
+        pool = [
+            entry
+            for entry in entries
+            if entry["version"] == version
+            or entry["version"].startswith(version + ".")
+            or entry["version"].startswith(version + "-")
+        ]
+        if not pool:
+            logging.info(
+                f"APKPure signed list: {package} has no release named {version} "
+                f"(newest is {entries[0]['version']})"
+            )
+            return None
+    else:
+        pool = entries
+
+    def rank(entry: dict) -> tuple:
+        name = entry["filename"].lower()
+        abi = 0
+        if arch and arch != "universal":
+            abi = 0 if any(word in name for word in _ARCH_WORDS.get(arch, ())) else 1
+        if name.endswith(".apk"):
+            container = 0
+        elif name.endswith(".xapk"):
+            container = 1
+        else:
+            container = 2
+        return (abi, container)
+
+    best = sorted(pool, key=rank)[0]
+    logging.info(
+        f"APKPure signed list: {package} {best['version']} -> {best['filename'][:70]}"
+    )
+    return best["url"], best["version"]
 
 
 def _get(url: str, **kwargs):
@@ -310,6 +432,17 @@ def get_latest_version(app_name: str, config: dict) -> str | None:
 def get_download_link(version: str, app_name: str, config: dict) -> str | None:
     package = config.get("package", "")
     target_norm = _normalize(version)
+
+    # ── Priority 0: the release's own signed URL from the APKPure payload ──
+    # The vendor names each release in `_fn` and returns a URL that needs no
+    # versionCode. The older versionCode path below calls the API with `pkg=`
+    # and parses JSON, which the endpoint does not offer, so it always returned
+    # None and every CDN attempt was a 403.
+    signed = signed_download_url(package, version, config.get("arch"))
+    if signed:
+        url, matched = signed
+        logging.info(f"APKPure: signed download for {app_name} {matched}")
+        return url
 
     # ── Priority 1: Direct CDN via mobile API versionCode (fastest, most reliable) ──
     cdn_url = _cdn_download_url(package, version)

@@ -208,6 +208,26 @@ def _abort_reason(output: str, fallback: object = "patching failed") -> str:
     return str(fallback or "patching failed")[:400]
 
 
+def _download_plan(target: str | None) -> list[str | None]:
+    """Which versions to ask the mirrors for, in order.
+
+    The exact target comes first. The vendor's own "latest" is a second
+    attempt, because APKPure lags Play by a release for some apps: pinterest is
+    14.35.0 on Play and 14.25.0 on APKPure. Without that second attempt the app
+    is skipped even though a buildable release exists.
+
+    A "latest" result older than the target cannot be published as fresh:
+    ``apply_outcomes`` compares the built version with the public release and
+    records PATCH_GAP with the measured distance when it is behind.
+
+    The guard against descending used to truncate this list to one entry, so
+    the retry described in the comments never actually ran.
+    """
+    if not target:
+        return [None]
+    return [target, None]
+
+
 def run_build(app_name: str, source: str, arch: str = "universal", report: dict = None) -> str:
     """Build APK for specific architecture"""
     from src import apkmirror
@@ -329,21 +349,15 @@ def run_build(app_name: str, source: str, arch: str = "universal", report: dict 
     # The loop below used to walk this list newest-first and descend to an
     # older version on a fingerprint failure. That behaviour is what shipped
     # three-week-old APKs with a green checkmark. When the engine supplies a
-    # target, the list collapses to that single version and no descent happens.
+    # target, only that target is attempted, plus the vendor's "latest" as a
+    # mirror-lag fallback that apply-outcomes turns into PATCH_GAP when older.
     target_override = (getenv("ALWAYSLATEST_TARGET_VERSION") or "").strip()
     allow_downgrade = getenv("ALWAYSLATEST_ALLOW_DOWNGRADE") == "1"
     previous_version = (getenv("ALWAYSLATEST_PREVIOUS_VERSION") or "").strip()
     if target_override:
         logging.info(f"[alwayslatest] engine target: {target_override}")
-        supported_versions = [target_override]
-        if getenv("ALWAYSLATEST_FORCE") == "1":
-            # The resolved version can be more specific than any mirror indexes
-            # (APKPure names Google Maps "26.49.00.1032234246"), and asking for
-            # that exact string can miss. The newest release is the goal either
-            # way, so a "latest" attempt is appended; the monotonic guard below
-            # still refuses anything older than what is published.
-            supported_versions.append(None)
-    if not allow_downgrade and len(supported_versions) > 1:
+        supported_versions = _download_plan(target_override)
+    elif not allow_downgrade and len(supported_versions) > 1:
         logging.info(
             "[alwayslatest] downgrade disabled: only the newest supported "
             f"version {supported_versions[0]} will be attempted"
@@ -853,6 +867,9 @@ def main():
                 if _OUTCOME.get("status") in ("PATCH_GAP",)
                 else "BUILT"
             ),
+            # A success has no failure reason. Leaving the placeholder in made
+            # the audit file read "BUILT / no attempt recorded".
+            reason=None,
             file=Path(built_apks[-1]).name,
             built=[Path(p).name for p in built_apks],
         )

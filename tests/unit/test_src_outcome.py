@@ -98,6 +98,17 @@ def test_silence_is_not_judged() -> None:
     assert src._forced_shortfall(0, 0) is None
 
 
+def test_the_download_plan_keeps_the_latest_retry() -> None:
+    """The retry was documented and unreachable: the downgrade guard cut it.
+
+    Without it, an app whose exact release is not mirrored is skipped even
+    though APKPure serves a slightly older one (pinterest: Play 14.35.0,
+    APKPure 14.25.0). That older build is published as PATCH_GAP, never BUILD.
+    """
+    assert src._download_plan("14.35.0") == ["14.35.0", None]
+    assert src._download_plan(None) == [None]
+
+
 def _telemetry_output(applied: int, failed: int) -> str:
     lines = [f"INFO: Applied: Patch{i}" for i in range(applied)]
     lines += [f"ERROR: Failed: Patch{i}" for i in range(failed)]

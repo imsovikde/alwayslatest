@@ -42,6 +42,18 @@ def _note(row: dict, message: str) -> None:
         notes.insert(0, message)
 
 
+#: ``src`` records what happened to the build ("BUILT", "PATCH_FAILED");
+#: ``freshness`` records what the app needs ("BUILD", "FAILED"). Both spellings
+#: were in use and the publisher only knew one. On 2026-12-12 seven apps that
+#: produced a signed APK were published as FAILED with the placeholder reason
+#: "no attempt recorded", because "BUILT" fell through to the else branch.
+_STATUS_ALIASES = {
+    "BUILT": STATUS_BUILD,
+    "PATCH_FAILED": STATUS_FAILED,
+    "FAILED": STATUS_FAILED,
+}
+
+
 def apply_outcomes(payload: dict, outcomes: Iterable[dict]) -> dict:
     """Apply build outcomes to a freshness payload. Returns the same object."""
     by_app: dict[str, dict[str, Any]] = {}
@@ -61,7 +73,7 @@ def apply_outcomes(payload: dict, outcomes: Iterable[dict]) -> dict:
                 _note(row, "the build job produced no outcome file")
             continue
 
-        status = outcome.get("status")
+        status = _STATUS_ALIASES.get(outcome.get("status"), outcome.get("status"))
         version = outcome.get("version")
         row["failed_patches"] = list(outcome.get("failed_patches") or [])
 

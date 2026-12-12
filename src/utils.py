@@ -1,3 +1,4 @@
+import base64
 import json
 import os
 import re
@@ -596,7 +597,24 @@ def extract_filename(response, fallback_url=None) -> str:
             return unquote(filename)
 
     path = urlparse(fallback_url or response.url).path
-    return unquote(Path(path).name)
+    name = unquote(Path(path).name)
+
+    # APKPure signs download URLs with `_fn=<base64 of the real filename>`, and
+    # the path itself is an opaque token. Without this the saved file is called
+    # something like "Y29tLmRpc2NvcmRfMzU3MDE3X2Y4OWE1Mjk2" and the patcher
+    # cannot tell an XAPK from an APK.
+    encoded = query_params.get("_fn")
+    if encoded:
+        try:
+            decoded = base64.b64decode(
+                encoded[0] + "=" * (-len(encoded[0]) % 4)
+            ).decode("utf-8")
+            if decoded:
+                return decoded.replace("/", "_").replace("\\", "_")
+        except Exception:
+            pass
+
+    return name
 
 def gh_api_request(endpoint: str) -> dict:
     """Make a GitHub API request using the 'gh' CLI or HTTP session fallback."""

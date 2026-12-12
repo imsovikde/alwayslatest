@@ -221,6 +221,11 @@ jobs:
           for apk in "${apks[@]}"; do
             case "$apk" in
               *-aligned.apk) echo "skip intermediate: $apk"; continue ;;
+              # Only this job's own build. A patches source can leave a tool
+              # APK in the workspace (hush-unpacker did), and `*.apk` staged it
+              # into the release as if it were a build.
+              "${APP_NAME}"-*) ;;
+              *) echo "skip non-artifact: $apk"; continue ;;
             esac
             echo "::group::$apk"
             # `|| true` on every reader: these steps describe the file, they
