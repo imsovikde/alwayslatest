@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 from datetime import datetime, timezone
@@ -335,6 +336,23 @@ def cmd_apply_outcomes(args: argparse.Namespace) -> int:
     return 0
 
 
+_MATRIX_FIELD_RE = re.compile(r"\A[A-Za-z0-9._+-]+\Z")
+_MATRIX_FIELDS = ("app", "source", "package", "target", "fallback", "mode", "arch")
+_MATRIX_OPTIONAL_FIELDS = frozenset({"package", "fallback"})
+
+
+def _validate_matrix_entry(item: dict[str, object]) -> list[str]:
+    """Return a list of invalid field descriptions for a matrix entry."""
+    errors: list[str] = []
+    for field in _MATRIX_FIELDS:
+        value = item.get(field)
+        if value is None and field in _MATRIX_OPTIONAL_FIELDS:
+            continue
+        if not isinstance(value, str) or not _MATRIX_FIELD_RE.match(value):
+            errors.append(f"{field}={value!r}")
+    return errors
+
+
 def cmd_matrix(args: argparse.Namespace) -> int:
     """Turn a freshness payload into a GitHub Actions matrix."""
     payload = load_json(Path(args.infile))
@@ -348,17 +366,23 @@ def cmd_matrix(args: argparse.Namespace) -> int:
         if row["status"] != STATUS_BUILD:
             continue
         entry = catalog.get(row["app"])
-        include.append(
-            {
-                "app": row["app"],
-                "source": entry.source if entry else "morphe",
-                "package": row.get("package"),
-                "target": row.get("target") or row.get("built_version"),
-                "fallback": row.get("fallback_version"),
-                "mode": row.get("mode") or "native",
-                "arch": row.get("arch") or "universal",
-            }
-        )
+        item = {
+            "app": row["app"],
+            "source": entry.source if entry else "morphe",
+            "package": row.get("package"),
+            "target": row.get("target") or row.get("built_version"),
+            "fallback": row.get("fallback_version"),
+            "mode": row.get("mode") or "native",
+            "arch": row.get("arch") or "universal",
+        }
+        errors = _validate_matrix_entry(item)
+        if errors:
+            print(
+                f"invalid matrix entry for {item.get('app')!r}: {', '.join(errors)}",
+                file=sys.stderr,
+            )
+            return 1
+        include.append(item)
     write_json({"include": include}, Path(args.out))
     print(f"matrix: {len(include)} app(s) -> {args.out}")
     print(json.dumps(include, indent=2))
