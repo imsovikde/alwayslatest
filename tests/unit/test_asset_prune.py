@@ -52,3 +52,30 @@ def test_three_versions_of_the_same_app_collapse_to_one() -> None:
     ]
     incoming = ["twitter-arm64-v8a-piko-newx-patches-v12.42.0-prod.01.apk"]
     assert len(plan_prune(existing, incoming)) == 3
+
+
+def test_a_host_renamed_upload_is_not_pruned() -> None:
+    """Run 48924196086 deleted the two assets it had just uploaded.
+
+    GitHub rewrote the spaces in these names to dots on upload. plan_prune then
+    compared the stored name against the local one, saw no match, and deleted
+    them: the release body listed 24 APKs and the release held 22.
+    """
+    existing = [
+        "discord-arm64-v8a-venus-v351.11.-.Stable.apk",
+        "netflix-arm64-v8a-kazexor-patches-v9.95.0.build.3.74836.apk",
+        "youtube-universal-morphe-v21.35.448.apk",
+    ]
+    incoming = [
+        "discord-arm64-v8a-venus-v351.11 - Stable.apk",
+        "netflix-arm64-v8a-kazexor-patches-v9.95.0 build 3 74836.apk",
+        "youtube-universal-morphe-v21.35.448.apk",
+    ]
+    assert plan_prune(existing, incoming) == []
+
+
+def test_an_older_version_is_still_pruned_when_the_new_name_has_spaces() -> None:
+    """The canonical comparison must not disable pruning altogether."""
+    existing = ["discord-arm64-v8a-venus-v351.9.-.Stable.apk"]
+    incoming = ["discord-arm64-v8a-venus-v351.11 - Stable.apk"]
+    assert plan_prune(existing, incoming) == ["discord-arm64-v8a-venus-v351.9.-.Stable.apk"]

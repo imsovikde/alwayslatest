@@ -141,6 +141,44 @@ def test_a_missing_outcome_demotes_a_planned_build_to_failed() -> None:
     assert any("no outcome" in n for n in reddit["notes"])
 
 
+def test_a_build_whose_asset_never_arrived_is_demoted() -> None:
+    """Run 48924196086 lost discord and netflix after the fact.
+
+    Both jobs built and uploaded, GitHub renamed the two space-bearing assets,
+    and the prune step deleted them. The audit still said BUILD, so the next run
+    would have skipped netflix as already published and it would never come back.
+    """
+    payload = apply_outcomes(
+        _payload(),
+        [{"app": "spotify", "status": "BUILT", "version": "9.2.8.2987"}],
+        assets=[{"app": "youtube", "name": "youtube-universal-morphe-v21.35.448.apk"}],
+    )
+    row = next(r for r in payload["apps"] if r["app"] == "spotify")
+    assert row["status"] == STATUS_FAILED
+    assert row["built_version"] is None
+    assert any("no file reached the release" in n for n in row["notes"])
+
+
+def test_a_build_whose_asset_arrived_keeps_its_version() -> None:
+    payload = apply_outcomes(
+        _payload(),
+        [{"app": "spotify", "status": "BUILT", "version": "9.2.8.2987"}],
+        assets=[{"app": "spotify", "name": "spotify-arm64-v8a-spicetify-v9.2.8.2987.apk"}],
+    )
+    row = next(r for r in payload["apps"] if r["app"] == "spotify")
+    assert row["status"] == STATUS_BUILD
+    assert row["built_version"] == "9.2.8.2987"
+
+
+def test_without_an_asset_list_nothing_is_demoted() -> None:
+    """The old call signature must keep working for other entry points."""
+    payload = apply_outcomes(
+        _payload(), [{"app": "spotify", "status": "BUILT", "version": "9.2.8.2987"}]
+    )
+    row = next(r for r in payload["apps"] if r["app"] == "spotify")
+    assert row["status"] == STATUS_BUILD
+
+
 def test_a_build_older_than_the_public_release_is_published_as_a_gap() -> None:
     """A job can exit 0 and still produce the wrong version.
 

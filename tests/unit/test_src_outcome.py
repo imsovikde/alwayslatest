@@ -131,6 +131,27 @@ def test_no_previous_build_is_never_a_downgrade() -> None:
     assert not src._below_published(None, "2.2.3")
 
 
+def test_a_release_name_with_spaces_becomes_a_filename() -> None:
+    """Discord and Netflix versions carry spaces; release assets may not.
+
+    Run 48924196086 uploaded both, GitHub rewrote the spaces to dots, and the
+    prune step deleted them as unmatched, so the release body advertised 24
+    APKs while the release held 22.
+    """
+    assert src._artifact_version("351.11 - Stable") == "351.11_-_Stable"
+    assert src._artifact_version("9.95.0 build 3 74836") == "9.95.0_build_3_74836"
+    assert " " not in src._artifact_version("9.95.0 build 3 74836")
+    assert " " not in src._artifact_version("351.11 - Stable")
+
+
+def test_an_ordinary_version_is_left_alone() -> None:
+    assert src._artifact_version("2026.49.0") == "2026.49.0"
+    assert src._artifact_version("4.10.36-googleplay") == "4.10.36-googleplay"
+    assert src._artifact_version("18.8.3.1022711984-release-arm64-v8a") == (
+        "18.8.3.1022711984-release"
+    )
+
+
 def _telemetry_output(applied: int, failed: int) -> str:
     lines = [f"INFO: Applied: Patch{i}" for i in range(applied)]
     lines += [f"ERROR: Failed: Patch{i}" for i in range(failed)]

@@ -65,6 +65,28 @@ jobs:
           mv tools/*all.jar tools/morphe-cli.jar
           ls -la tools
 
+      - name: Take the release's own audit as the previous state
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          # `freshness.json` is committed, so it goes stale the moment a run
+          # publishes. Resolving against it means deciding "already published"
+          # from a file instead of from the release: netflix was recorded as
+          # built while its asset had been pruned away, and only the release
+          # knows that. This replaces the committed copy with the published one.
+          gh release download latest --pattern freshness.json --dir . --clobber \
+            || echo "no freshness.json on the release yet; resolving from scratch"
+          python - <<'PY'
+          import json, pathlib
+          path = pathlib.Path("freshness.json")
+          if path.exists():
+              payload = json.loads(path.read_text(encoding="utf-8"))
+              print("previous:", payload.get("generated_at"),
+                    {k: v for k, v in payload.get("counts", {}).items() if v})
+          else:
+              print("previous: none")
+          PY
+
       - name: Install test dependencies
         run: pip install pytest
 
@@ -329,13 +351,6 @@ jobs:
       - name: Install engine dependencies
         run: python -m pip install -r requirements.txt
 
-      - name: Apply what the build jobs actually did
-        run: |
-          python -m engine apply-outcomes \
-            --in out/freshness.json \
-            --outcomes outcomes \
-            --out out/freshness.json
-
       - name: Record what was actually built
         run: |
           python - <<'PY'
@@ -360,6 +375,14 @@ jobs:
           if not found:
               print("no APK arrived from the build jobs")
           PY
+
+      - name: Apply what the build jobs actually did
+        run: |
+          python -m engine apply-outcomes \
+            --in out/freshness.json \
+            --outcomes outcomes \
+            --assets out/artifacts.json \
+            --out out/freshness.json
 
       - name: Record what the release already holds
         env:

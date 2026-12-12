@@ -54,8 +54,16 @@ _STATUS_ALIASES = {
 }
 
 
-def apply_outcomes(payload: dict, outcomes: Iterable[dict]) -> dict:
-    """Apply build outcomes to a freshness payload. Returns the same object."""
+def apply_outcomes(payload: dict, outcomes: Iterable[dict], assets: list | None = None) -> dict:
+    """Apply build outcomes to a freshness payload. Returns the same object.
+
+    ``assets`` is what the publish job actually received (``artifacts.json``).
+    A row may only claim a build if that build's APK arrived: run 48924196086
+    published 24 APKs in its release body and held 22, because the prune step
+    deleted discord and netflix after the host renamed them. The audit said
+    those two were built, so the next run would have skipped netflix as
+    "already published" and it would have stayed missing forever.
+    """
     by_app: dict[str, dict[str, Any]] = {}
     for outcome in outcomes or []:
         app = outcome.get("app")
@@ -143,5 +151,25 @@ def apply_outcomes(payload: dict, outcomes: Iterable[dict]) -> dict:
             row["status"] = STATUS_FAILED
             row["built_version"] = None
             _note(row, outcome.get("reason") or "the build job failed")
+
+    if assets is not None:
+        arrived = {a.get("app") for a in assets if isinstance(a, dict) and a.get("app")}
+        for row in payload.get("apps", []):
+            if row.get("status") not in (STATUS_BUILD, STATUS_PATCH_GAP):
+                continue
+            if not row.get("built_version"):
+                continue
+            if row.get("app") in arrived:
+                continue
+            # The job said it built something and no file reached the release.
+            # Claiming BUILD here is how an app silently stops being rebuilt.
+            row["status"] = STATUS_FAILED
+            row["built_version"] = None
+            row["behind"] = None
+            _note(
+                row,
+                "the build job reported an artifact but no file reached the "
+                "release; it will be rebuilt next run",
+            )
 
     return recount(payload)

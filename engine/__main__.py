@@ -320,7 +320,13 @@ def cmd_apply_outcomes(args: argparse.Namespace) -> int:
             else:
                 print(f"ignoring unreadable outcome: {path}")
 
-    apply_outcomes(payload, outcomes)
+    assets = None
+    if getattr(args, "assets", None):
+        loaded = load_json(Path(args.assets))
+        if isinstance(loaded, list):
+            assets = loaded
+
+    apply_outcomes(payload, outcomes, assets=assets)
     write_json(payload, Path(args.out))
     print(
         f"applied {len(outcomes)} outcome(s) -> {args.out}  "
@@ -487,6 +493,10 @@ def build_parser() -> argparse.ArgumentParser:
     merge.add_argument("--in", dest="infile", default=str(DEFAULT_FRESHNESS))
     merge.add_argument("--outcomes", default=str(ROOT / "outcomes"))
     merge.add_argument("--out", default=str(DEFAULT_FRESHNESS))
+    # Which APKs actually reached the publish job. Without it a row can claim a
+    # build whose asset never made it into the release, and the next run then
+    # treats that app as already published and never rebuilds it.
+    merge.add_argument("--assets", default=None)
     merge.set_defaults(func=cmd_apply_outcomes)
 
     matrix = sub.add_parser("matrix", help="turn freshness.json into a build matrix")

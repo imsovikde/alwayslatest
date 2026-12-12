@@ -228,6 +228,20 @@ def _download_plan(target: str | None) -> list[str | None]:
     return [target, None]
 
 
+def _artifact_version(version: str) -> str:
+    """The version as it may appear in an artifact filename.
+
+    Discord's versionName is ``351.11 - Stable`` and Netflix's is
+    ``9.95.0 build 3 74836``. Spaces are not safe in a release asset name:
+    GitHub rewrote them to dots on upload, the prune step compared its dotted
+    name against the local one, and deleted the asset the run had just
+    uploaded. One asset per app, and the name on disk is the name on the
+    release.
+    """
+    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", utils.strip_arch_suffix(version))
+    return cleaned.strip("_") or "unknown"
+
+
 def _below_published(version: str | None, previous: str | None) -> bool:
     """True when ``version`` is older than the build the release already holds.
 
@@ -599,7 +613,7 @@ def run_build(app_name: str, source: str, arch: str = "universal", report: dict 
 
         # Filenames/reports use the ABI-stripped version so trackers read a
         # clean version (the full CLI string stays in use for downloads above).
-        safe_version = utils.strip_arch_suffix(version)
+        safe_version = _artifact_version(version)
 
         # Include architecture in output filename
         output_apk = Path(f"{app_name}-{arch}-patch-v{safe_version}.apk")
