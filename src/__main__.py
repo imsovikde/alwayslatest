@@ -228,6 +228,21 @@ def _download_plan(target: str | None) -> list[str | None]:
     return [target, None]
 
 
+def _below_published(version: str | None, previous: str | None) -> bool:
+    """True when ``version`` is older than the build the release already holds.
+
+    Two real cases from 2026-12-12: paresh's sdmse bundle tops out at
+    ``1.7.3-rc0`` while the release holds ``2.2.3-rc0``, and a mirror can serve
+    an older APK than the version it was asked for. Neither may overwrite a
+    newer build, and neither is an infrastructure failure.
+    """
+    if not version or not previous:
+        return False
+    from engine.freshness.version import lt
+
+    return lt(utils.strip_arch_suffix(version), previous)
+
+
 def run_build(app_name: str, source: str, arch: str = "universal", report: dict = None) -> str:
     """Build APK for specific architecture"""
     from src import apkmirror
@@ -381,7 +396,30 @@ def run_build(app_name: str, source: str, arch: str = "universal", report: dict 
     for attempt_idx, ver in enumerate(supported_versions):
         if ver:
             logging.info(f"Targeting version: {ver}")
-        
+
+        # --- AlwaysLatest: monotonic guard, before any download --------------
+        # A patch bundle can move *backwards*: on 2026-12-12 jasonwu's gboard
+        # bundle went from 18.8.3.1022711984 to printing a suffixed line, and
+        # paresh's sdmse bundle tops out at 1.7.3-rc0 while the release already
+        # holds 2.2.3-rc0. Asking for the older fallback and then refusing it
+        # wasted a 200 MB download, and the refusal used to be a SystemExit that
+        # turned a fact about the bundle into a red job. Refusing here keeps the
+        # published build and records why.
+        if previous_version and not allow_downgrade and _below_published(ver, previous_version):
+            logging.warning(
+                f"[alwayslatest] refusing to build {ver}: the published "
+                f"version is {previous_version}"
+            )
+            _set_outcome(
+                status="SKIP",
+                target=ver,
+                reason=(
+                    f"the patch bundle tops out below the published "
+                    f"{previous_version}; the release keeps the newer build"
+                ),
+            )
+            return None
+
         input_apk = None
         version = None
         
@@ -429,16 +467,24 @@ def run_build(app_name: str, source: str, arch: str = "universal", report: dict 
         # accident here. decide() refuses it upstream; this second check
         # catches a downloader that served an older APK than the version it
         # was asked for.
-        if previous_version and not allow_downgrade:
-            try:
-                from engine.freshness.version import lt as _al_lt
-                if _al_lt(utils.strip_arch_suffix(version), previous_version):
-                    raise SystemExit(
-                        f"[alwayslatest] refusing to build {version}: published "
-                        f"version is {previous_version}"
-                    )
-            except ImportError:
-                logging.warning("[alwayslatest] engine package not importable; monotonic guard skipped")
+        if previous_version and not allow_downgrade and _below_published(version, previous_version):
+            # The mirror served an older APK than the version that was asked
+            # for. Refuse it, but as a measured skip: the release already holds
+            # something newer.
+            logging.warning(
+                f"[alwayslatest] refusing to build {version}: a mirror served "
+                f"it for target {ver or 'latest'}, and the published version "
+                f"is {previous_version}"
+            )
+            _set_outcome(
+                status="SKIP",
+                target=ver,
+                reason=(
+                    f"the mirror served {version}, older than the published "
+                    f"{previous_version}; keeping the release's build"
+                ),
+            )
+            return None
 
         # --- Normalize/merge input into .apk when needed ---
         if input_apk.suffix != ".apk":

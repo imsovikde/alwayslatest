@@ -101,3 +101,23 @@ def test_the_saved_file_uses_the_vendor_filename(monkeypatch) -> None:
     token = base64.b64encode(b"Discord_v357.17 - Stable_apkpure.com.xapk").decode()
     response = _Response(b"", url=f"https://download.pureapk.com/b/XAPK/abc?_fn={token}")
     assert utils.extract_filename(response) == "Discord_v357.17 - Stable_apkpure.com.xapk"
+
+
+def test_the_latest_lookup_reads_the_signed_list(monkeypatch) -> None:
+    """The "latest" retry answered nothing for pinterest and spotify.
+
+    `get_latest_version` scraped the apkpure.net search page, which failed with
+    "could not determine latest version" while the API listed 14.25.0 and
+    9.2.8.2987 for those two. Both apps were then skipped although a buildable
+    release existed.
+    """
+    _serve(
+        monkeypatch,
+        _payload(
+            "Pinterest_v14.25.0_apkpure.com.apk",
+            "Pinterest_v14.24.0_apkpure.com.apk",
+        ),
+    )
+    version = apkpure.get_latest_version("pinterest", {"package": "com.pinterest"})
+    assert version == "14.25.0"
+

@@ -50,13 +50,19 @@ DEFAULT_BUNDLE_REPO = "MorpheApp/morphe-patches"
 #: component is bounded at five digits so a bare versionCode
 #: (``7078272282``) is not mistaken for a version; later components are
 #: allowed ten, because that is where the build number lives.
-_VERSION_LINE = re.compile(
-    r"^\s*(\d{1,5}(?:\.\d{1,10}){1,4})(?=\s|$|\(|\[)"
-)
+#: A release can carry a variant suffix that is not part of the version:
+#: ``18.8.3.1022711984-release-arm64-v8a`` (Gboard) and ``12.41.0-prod.01``
+#: (piko-newx). Both were rejected outright by the old patterns, so a bundle
+#: the CLI had read perfectly came back as "CLI returned no versions" and the
+#: app was planned FAILED. The suffix is consumed and dropped: mirrors index
+#: the numeric version, and that is the string a download must ask for.
+_VERSION_SUFFIX = r"(?:-[A-Za-z0-9][\w.\-]*)?"
+_VERSION_CORE = r"(\d{1,5}(?:\.\d{1,10}){1,4})"
+_VERSION_LINE = re.compile(rf"^\s*{_VERSION_CORE}{_VERSION_SUFFIX}(?=\s|$|\(|\[)")
 #: `list-patches --with-versions` prints each accepted version alone on an
 #: indented line. Matching the whole line stops a version quoted inside a
 #: description ("works with Reddit 2026.40.0 and newer") from counting.
-_VERSION_ONLY = re.compile(r"^\s+(\d{1,5}(?:\.\d{1,10}){1,4})\s*$")
+_VERSION_ONLY = re.compile(rf"^\s+{_VERSION_CORE}{_VERSION_SUFFIX}\s*$")
 
 #: What the patcher prints when it opened a bundle and found nothing for the
 #: package. Distinct from a failure: the bundle is readable, the app is simply

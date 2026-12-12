@@ -203,6 +203,11 @@ jobs:
 
       - name: Verify the artifact we actually produced
         if: always()
+        # The `env:` block above is scoped to the Build step. Without this the
+        # `"${APP_NAME}"-*` pattern below expands to `-*`, which matches no
+        # artifact, so every real build was skipped and staged nothing.
+        env:
+          APP_NAME: ${{ matrix.app }}
         run: |
           shopt -s nullglob
           mkdir -p dist
@@ -245,7 +250,11 @@ jobs:
             echo "::endgroup::"
           done
 
-          count=$(ls -1 dist/*.apk 2>/dev/null | wc -l)
+          # `ls -1 dist/*.apk` is not safe here: `nullglob` is set, so an empty
+          # match turns it into a bare `ls -1` that lists the repository and
+          # returned a count of 36 on 2026-12-12. The empty-directory guard
+          # therefore never fired and the job went green with nothing staged.
+          count=$(find dist -maxdepth 1 -type f -name '*.apk' | wc -l)
           echo "verified APKs: $count"
           if [ "$count" -eq 0 ]; then
             # No APK is not automatically an error: a SKIP spends nothing by

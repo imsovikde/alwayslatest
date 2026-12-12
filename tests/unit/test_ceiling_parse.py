@@ -91,6 +91,50 @@ def test_a_bundle_that_does_not_contain_the_app_says_so() -> None:
     )
 
 
+def test_a_hyphenated_variant_suffix_is_a_version() -> None:
+    """Captured 2026-12-12 from jasonwu1994/Gboard-patches v5.1.0-dev.1.
+
+    The line is "18.8.3.1022711984-release-arm64-v8a (46 patches)". The version
+    ends at the build number and the suffix is the vendor's variant tag, but the
+    old lookahead required whitespace or a bracket right after the number, so
+    nothing matched and gboard was planned FAILED with "CLI returned no
+    versions" while the bundle carried 46 patches for exactly that release.
+    """
+    output = (
+        "INFO: Package name: com.google.android.inputmethod.latin\n"
+        "Most common compatible versions:\n"
+        "\t18.8.3.1022711984-release-arm64-v8a (46 patches)\n"
+    )
+    assert ceiling_from_outputs(output) == ("18.8.3.1022711984",)
+
+
+def test_a_hyphenated_channel_suffix_is_a_version() -> None:
+    """Captured 2026-12-12 from crimera/piko-newx v3.75.0.
+
+    piko-newx prints "12.41.0-prod.01". The numeric core is what a mirror
+    indexes and what a download must ask for, so the suffix is dropped rather
+    than kept: asking APKPure for "12.41.0-prod.01" returns nothing.
+    """
+    output = (
+        "INFO: Package name: com.twitter.android\n"
+        "Most common compatible versions:\n"
+        "\t12.41.0-prod.01 (46 patches)\n"
+        "\t12.40.1-prod.01 (46 patches)\n"
+    )
+    assert ceiling_from_outputs(output) == ("12.41.0", "12.40.1")
+
+
+def test_a_suffixed_version_in_the_second_listing_also_counts() -> None:
+    output = (
+        "Index: 0\n"
+        "Compatible packages:\n"
+        "\tPackage name: com.twitter.android\n"
+        "\tCompatible versions:\n"
+        "\t\t12.41.0-prod.01\n"
+    )
+    assert ceiling_from_outputs("", output) == ("12.41.0",)
+
+
 def test_netflix_names_its_release_with_a_build_suffix() -> None:
     """Captured 2026-12-12 from k4z3x0r/kazexor-patches v1.115.0.
 

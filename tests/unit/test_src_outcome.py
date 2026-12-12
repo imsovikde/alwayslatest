@@ -109,6 +109,28 @@ def test_the_download_plan_keeps_the_latest_retry() -> None:
     assert src._download_plan(None) == [None]
 
 
+def test_a_bundle_that_moved_backwards_is_not_built() -> None:
+    """paresh's sdmse bundle tops out at 1.7.3-rc0; the release holds 2.2.3-rc0.
+
+    Publishing the older build would replace a newer one in the release, and the
+    old guard raised SystemExit, which reached the workflow as exit 1 and turned
+    a fact about the bundle into a red job.
+    """
+    assert src._below_published("1.7.3-rc0", "2.2.3-rc0")
+    assert src._below_published("1.7.3", "2.2.3")
+
+
+def test_a_suffixed_release_is_the_same_version_not_older() -> None:
+    """The built APK reports 4.10.36-googleplay for the target 4.10.36."""
+    assert not src._below_published("4.10.36-googleplay", "4.10.36")
+    assert not src._below_published("4.10.36", "4.10.36")
+
+
+def test_no_previous_build_is_never_a_downgrade() -> None:
+    assert not src._below_published("2.2.3", None)
+    assert not src._below_published(None, "2.2.3")
+
+
 def _telemetry_output(applied: int, failed: int) -> str:
     lines = [f"INFO: Applied: Patch{i}" for i in range(applied)]
     lines += [f"ERROR: Failed: Patch{i}" for i in range(failed)]

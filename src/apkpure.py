@@ -402,6 +402,19 @@ def _normalize(ver: str) -> tuple:
 
 def get_latest_version(app_name: str, config: dict) -> str | None:
     package = config.get("package", "")
+
+    # The mobile API payload already names every release, newest first, and it
+    # is the same list `signed_download_url` serves from. Reading it here keeps
+    # the "latest" retry off the apkpure.net search page, which on 2026-12-12
+    # answered "could not determine latest version" for pinterest and spotify
+    # while the API listed 14.25.0 and 9.2.8.2987 for both.
+    signed = _signed_entries(package)
+    if signed:
+        logging.info(
+            f"APKPure: latest version for {app_name} is {signed[0]['version']} (signed list)"
+        )
+        return signed[0]["version"]
+
     # Try candidates in order
     for slug in _slug_candidates(config):
         entries = _try_get_version_list(slug, package)
