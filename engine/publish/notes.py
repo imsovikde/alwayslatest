@@ -41,9 +41,20 @@ def _table(header: list[str], rows: list[list[str]]) -> list[str]:
     return lines
 
 
+def _cell(text: object, limit: int = 200) -> str:
+    """One table cell: no newlines, no pipes, no unbounded length.
+
+    A note is free text from a build log. `|` and a line break in a cell end
+    the row and mangle every row after it, which is exactly what happened when
+    the gap note carried a Kotlin stack trace.
+    """
+    flattened = " ".join(str(text or "").split())
+    return flattened.replace("|", "/")[:limit]
+
+
 def _first_note(record: dict) -> str:
     notes = record.get("notes") or []
-    return (notes[0] if notes else "-")[:200]
+    return _cell(notes[0] if notes else "-")
 
 
 def render_release_notes(

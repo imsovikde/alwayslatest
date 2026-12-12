@@ -133,6 +133,27 @@ def test_skip_is_counted_and_explained() -> None:
     assert "## Skipped - nothing to do, nothing spent" in body
 
 
+def test_a_multiline_note_cannot_break_the_table() -> None:
+    """The 2026-12-11 gap note was the tail of a Kotlin stack trace.
+
+    It started mid-word ("nitialized"), carried newlines, and split the row.
+    A table cell must be one line.
+    """
+    payload = to_json(
+        [_record("youtube", "PATCH_GAP", "21.35.448", "21.49.127", "21.35.448", behind="minor+14")],
+        generated_at="2026-12-12T00:00:00Z",
+    )
+    payload["apps"][0]["notes"] = [
+        "nitialized\nCaused by: kotlin.UninitializedPropertyAccessException\n\tat x | y"
+    ]
+    body = render_release_notes(payload)
+    gap = body.split("## Patch gap")[1].split("## Skipped")[0]
+    rows = [line for line in gap.splitlines() if line.startswith("| youtube")]
+    assert len(rows) == 1, "a note with newlines split the row"
+    assert "nitialized Caused by:" in rows[0]
+    assert "\t" not in rows[0]
+
+
 def test_a_bom_prefixed_json_file_still_loads(tmp_path) -> None:
     """PowerShell writes a BOM; a BOM is not a malformed payload."""
     from engine.freshness import load_json

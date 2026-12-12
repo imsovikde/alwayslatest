@@ -24,8 +24,16 @@ Exit codes from the build step are load-bearing:
 |---|---|---|
 | 0 | a verified APK exists | attach it |
 | 3 | nothing obtainable (mirror did not serve the release) | `SKIP`, spend nothing else |
-| 4 | the patches did not apply | retry at the ceiling, then publish `PATCH_GAP` |
+| 4 | the patches did not apply, or too few of them did | retry at the ceiling, then publish `PATCH_GAP` |
 | 1 | anything else | fail the job |
+
+Code `4` covers two measured situations. The obvious one is the patcher
+aborting. The other is the patcher exiting 0 after applying almost nothing: a
+forced run points the bundle's fingerprints at a release it was not written
+against, so a few misses are normal, but 8 of 134 applied is an unpatched app
+with a new version number. The build refuses below 35% applied, records the
+counts in its outcome, and the release body states them (`applied 8 of 134
+patches`). `FORCE_MIN_APPLIED_RATIO` in `src/__main__.py` is that floor.
 
 A `SKIP` app spends nothing. It is not an "up to date" claim, and the release
 body says which one it is. A `FAILED` app does not fail the run: it is a fact
@@ -53,7 +61,8 @@ python -m engine build --app youtube --dry-run       # decide, print, build noth
 `PATCH_GAP` now means something specific: the newest release was attempted with
 `--force` and the patched output did not verify, so the bundle's ceiling was
 built instead. It is the fallback, not the plan. The release body names both
-numbers.
+numbers and, when the forced run got far enough to report, how many patches it
+actually applied.
 
 ```bash
 python -m engine freshness --apps <app>

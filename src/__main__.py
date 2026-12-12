@@ -148,7 +148,65 @@ def _record_failed_patches(app_name: str, output: str):
             data = {}
     data[app_name] = failed_patches
     out_path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+
+
+def _review_patch_telemetry(app_name, output, version, input_apk, output_apk) -> None:
+    """Count what the CLI reported and refuse a forced run that did almost nothing.
+
+    Runs on both the clean-exit and the abort path. The abort path is the one
+    that matters: ``run_process`` raises before returning, so counting only
+    after a successful call meant the guard never saw the run it was written
+    for — the 2026-12-11 forced YouTube attempt aborted during the rebuild and
+    the numbers were lost.
+    """
+    applied, failed = _patch_results(output)
+    _record_failed_patches(app_name, output)
+    _set_outcome(
+        patches_applied=len(applied),
+        patches_failed=len(failed),
+        patches_total=len(applied) + len(failed),
+    )
+    # Durable now, not at process exit: the refusal below is a fact the release
+    # page reads, and it must survive a caller that swallows SystemExit.
+    _write_outcome()
+
+    if getenv("ALWAYSLATEST_FORCE") != "1":
+        return
+    shortfall = _forced_shortfall(len(applied), len(failed))
+    if not shortfall:
+        return
+
+    logging.error(f"[alwayslatest] refusing forced result: {shortfall}")
+    for path in (input_apk, output_apk):
+        try:
+            path.unlink(missing_ok=True)
+        except OSError:
+            pass
+    _set_outcome(status="PATCH_FAILED", target=version, reason=shortfall)
+    _write_outcome()
+    raise SystemExit(4)
             
+
+def _abort_reason(output: str, fallback: object = "patching failed") -> str:
+    """A single-line reason for a failed patch run, not the tail of a stack trace.
+
+    The previous code took the last 600 characters of the CLI output, so the
+    published gap read ``nitialized / Caused by: kotlin...`` — mid-word, several
+    lines, and inside a Markdown table cell.
+    """
+    lines = [line.strip() for line in (output or "").splitlines() if line.strip()]
+
+    for line in lines:
+        if "patching aborted" in line.lower():
+            detail = line.split("Patching aborted:", 1)[-1].strip()
+            return f"the patcher aborted: {detail}"[:400]
+
+    for line in lines:
+        if line.startswith("ERROR:") and len(line) > len("ERROR:"):
+            return line[:400]
+
+    return str(fallback or "patching failed")[:400]
+
 
 def run_build(app_name: str, source: str, arch: str = "universal", report: dict = None) -> str:
     """Build APK for specific architecture"""
@@ -515,24 +573,21 @@ def run_build(app_name: str, source: str, arch: str = "universal", report: dict 
                 morphe_cmd.extend([
                     "--out", str(output_apk), str(input_apk)
                 ])
-                output = utils.run_process(morphe_cmd, capture=True, stream=True)
-                _record_failed_patches(app_name, output)
-                applied_names, failed_names = _patch_results(output)
-                _set_outcome(
-                    patches_applied=len(applied_names),
-                    patches_failed=len(failed_names),
-                    patches_total=len(applied_names) + len(failed_names),
-                )
-                if getenv("ALWAYSLATEST_FORCE") == "1":
-                    shortfall = _forced_shortfall(len(applied_names), len(failed_names))
-                    if shortfall:
-                        # Do not sign, do not publish. Exit 4 so the workflow
-                        # falls back to the bundle's ceiling and states why.
-                        logging.error(f"[alwayslatest] refusing forced result: {shortfall}")
-                        input_apk.unlink(missing_ok=True)
-                        output_apk.unlink(missing_ok=True)
-                        _set_outcome(status="PATCH_FAILED", target=ver, reason=shortfall)
-                        raise SystemExit(4)
+                # `run_process` raises on a non-zero exit before returning, so
+                # the counts must be read from the exception's output too. The
+                # forced guard is most needed exactly there.
+                try:
+                    output = utils.run_process(morphe_cmd, capture=True, stream=True)
+                except subprocess.CalledProcessError as exc:
+                    _review_patch_telemetry(
+                        app_name,
+                        getattr(exc, "output", None) or "",
+                        ver,
+                        input_apk,
+                        output_apk,
+                    )
+                    raise
+                _review_patch_telemetry(app_name, output, ver, input_apk, output_apk)
             else:
                 logging.info("Using ReVanced patching system...")
                 cli_name = Path(cli).name.lower()
@@ -600,7 +655,7 @@ def run_build(app_name: str, source: str, arch: str = "universal", report: dict 
             _set_outcome(
                 status="PATCH_FAILED",
                 target=ver,
-                reason=(str(getattr(e, "output", "") or e) or "patching failed")[-600:],
+                reason=_abort_reason(getattr(e, "output", None), e),
             )
             raise
 

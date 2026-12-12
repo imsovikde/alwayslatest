@@ -96,3 +96,79 @@ def test_a_forced_run_that_applies_most_patches_is_allowed() -> None:
 def test_silence_is_not_judged() -> None:
     """A CLI that prints no per-patch lines is not evidence of a bad build."""
     assert src._forced_shortfall(0, 0) is None
+
+
+def _telemetry_output(applied: int, failed: int) -> str:
+    lines = [f"INFO: Applied: Patch{i}" for i in range(applied)]
+    lines += [f"ERROR: Failed: Patch{i}" for i in range(failed)]
+    return "\n".join(lines)
+
+
+def test_the_abort_path_counts_and_refuses(monkeypatch, tmp_path) -> None:
+    """The 2026-12-11 forced run aborted, and the old code never saw its counts.
+
+    ``run_process`` raises before returning, so counting only after a clean
+    call left the guard unreachable on the one path it exists for.
+    """
+    monkeypatch.setenv("ALWAYSLATEST_FORCE", "1")
+    monkeypatch.setenv("ALWAYSLATEST_OUTCOME", str(tmp_path / "outcome.json"))
+    monkeypatch.chdir(tmp_path)
+    input_apk = tmp_path / "in.apk"
+    output_apk = tmp_path / "out.apk"
+    input_apk.write_bytes(b"in")
+    output_apk.write_bytes(b"out")
+
+    with pytest.raises(SystemExit) as exc:
+        src._review_patch_telemetry(
+            "youtube",
+            _telemetry_output(8, 126),
+            "21.49.127",
+            input_apk,
+            output_apk,
+        )
+
+    assert exc.value.code == 4
+    written = json.loads((tmp_path / "outcome.json").read_text(encoding="utf-8"))
+    assert written["status"] == "PATCH_FAILED"
+    assert written["status"] != "BUILT"
+    assert (written["patches_applied"], written["patches_total"]) == (8, 134)
+    assert "8 of 134" in written["reason"]
+    assert not input_apk.exists(), "a refused artifact must not survive"
+    assert not output_apk.exists()
+
+
+def test_a_healthy_forced_abort_records_counts_and_does_not_refuse(monkeypatch, tmp_path) -> None:
+    """A real patch failure at 51% applied is still just a patch failure."""
+    monkeypatch.setenv("ALWAYSLATEST_FORCE", "1")
+    monkeypatch.setenv("ALWAYSLATEST_OUTCOME", str(tmp_path / "outcome.json"))
+    monkeypatch.chdir(tmp_path)
+
+    src._review_patch_telemetry(
+        "youtube",
+        _telemetry_output(132, 126),
+        "21.35.448",
+        tmp_path / "in.apk",
+        tmp_path / "out.apk",
+    )
+
+    written = json.loads((tmp_path / "outcome.json").read_text(encoding="utf-8"))
+    assert written.get("status") == "FAILED", "the caller decides the status"
+    assert written["patches_applied"] == 132
+
+
+def test_the_abort_reason_is_one_line_not_a_stack_trace_tail() -> None:
+    """The published gap said 'nitialized / Caused by: kotlin...'."""
+    output = (
+        "INFO: Applied: Seekbar\n"
+        "ERROR: Patching aborted: Rebuilding APK failed: at res/values/arrays.xml [line = 263]\n"
+        "Unexpected array value: <item>@string/morphe_double_tap_length_3s</item>\n"
+        "Caused by: kotlin.UninitializedPropertyAccessException: lateinit property locales\n"
+    )
+    reason = src._abort_reason(output, RuntimeError("exit 1"))
+    assert reason.startswith("the patcher aborted: Rebuilding APK failed")
+    assert "\n" not in reason
+
+
+def test_a_failed_run_without_an_abort_line_uses_the_first_error() -> None:
+    output = "INFO: Applied: Seekbar\nERROR: Unsupported version 21.49.127\nnoise\n"
+    assert src._abort_reason(output, "x") == "ERROR: Unsupported version 21.49.127"
