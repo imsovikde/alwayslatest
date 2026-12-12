@@ -1,8 +1,10 @@
 import base64
+import ipaddress
 import json
 import os
 import re
 import shutil
+import socket
 import time
 import logging
 import struct
@@ -615,6 +617,91 @@ def extract_filename(response, fallback_url=None) -> str:
             pass
 
     return name
+
+
+def _is_disallowed_ip(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    """Return True if an IP address is non-public / disallowed for remote downloads."""
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        ip = ip.ipv4_mapped
+    return (
+        ip.is_private
+        or ip.is_loopback
+        or ip.is_link_local
+        or ip.is_multicast
+        or ip.is_reserved
+        or ip.is_unspecified
+        or not ip.is_global
+    )
+
+
+def validate_download_url(url: str) -> str:
+    """Validate that a remote download URL uses HTTP(S) and resolves only to public IPs.
+
+    Raises ValueError on invalid schemes, missing/malformed hosts or ports,
+    DNS resolution failures, or any resolved private/loopback/link-local/
+    multicast/reserved/unspecified/non-global IP address.
+    """
+    if not isinstance(url, str):
+        raise ValueError("Download URL must be a string")
+
+    cleaned = url.strip()
+    if not cleaned:
+        raise ValueError("Download URL must not be empty")
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in cleaned):
+        raise ValueError("Download URL contains control characters")
+
+    parsed = urlparse(cleaned)
+    scheme = (parsed.scheme or "").lower()
+    if scheme not in ("http", "https"):
+        raise ValueError(f"Unsupported download URL scheme: {parsed.scheme!r}")
+
+    hostname = parsed.hostname
+    if not hostname:
+        raise ValueError("Download URL is missing a hostname")
+
+    try:
+        port = parsed.port
+    except ValueError as e:
+        raise ValueError(f"Invalid port in download URL: {e}") from e
+
+    resolve_port = port if port is not None else (443 if scheme == "https" else 80)
+
+    try:
+        addrinfos = socket.getaddrinfo(
+            hostname,
+            resolve_port,
+            family=socket.AF_UNSPEC,
+            type=socket.SOCK_STREAM,
+        )
+    except OSError as e:
+        raise ValueError(f"Could not resolve hostname {hostname!r}: {e}") from e
+
+    if not addrinfos:
+        raise ValueError(f"No DNS records resolved for hostname {hostname!r}")
+
+    for _family, _socktype, _proto, _canonname, sockaddr in addrinfos:
+        ip_str = sockaddr[0]
+        try:
+            ip = ipaddress.ip_address(ip_str)
+        except ValueError as e:
+            raise ValueError(f"Invalid resolved IP address {ip_str!r} for {hostname!r}: {e}") from e
+        if _is_disallowed_ip(ip):
+            raise ValueError(
+                f"Download URL host {hostname!r} resolved to disallowed IP address {ip}"
+            )
+
+    return cleaned
+
+
+def sanitize_download_filename(raw_name: str | None, default: str = "downloaded_resource") -> str:
+    """Return a safe single-component basename for a downloaded file."""
+    if not raw_name or not isinstance(raw_name, str):
+        return default
+    cleaned = raw_name.replace("\x00", "").replace("\\", "/").strip()
+    basename = Path(cleaned).name.strip()
+    if not basename or basename in (".", ".."):
+        return default
+    return basename
 
 def gh_api_request(endpoint: str) -> dict:
     """Make a GitHub API request using the 'gh' CLI or HTTP session fallback."""

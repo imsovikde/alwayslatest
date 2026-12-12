@@ -40,6 +40,7 @@ def _fetch_version_url(base_url: str, data_code: str, entry: dict, session_obj) 
     try:
         version_url_parts = entry["versionURL"]
         version_url = f"{version_url_parts['url']}/{version_url_parts['extraURL']}/{version_url_parts['versionID']}"
+        version_url = utils.validate_download_url(version_url)
         version_page = session_obj.get(version_url)
         version_page.raise_for_status()
         soup = BeautifulSoup(version_page.content, "html.parser")
@@ -50,7 +51,7 @@ def _fetch_version_url(base_url: str, data_code: str, entry: dict, session_obj) 
 
         onclick = button.get('onclick', '')
         if onclick and "download-link-deeplink" in onclick:
-            version_url += '-x'
+            version_url = utils.validate_download_url(version_url + '-x')
             version_page = session_obj.get(version_url)
             version_page.raise_for_status()
             soup = BeautifulSoup(version_page.content, "html.parser")
@@ -58,9 +59,13 @@ def _fetch_version_url(base_url: str, data_code: str, entry: dict, session_obj) 
 
         if button:
             if 'data-url' in button.attrs:
-                return f"https://dw.uptodown.com/dwn/{button['data-url']}"
+                candidate = f"https://dw.uptodown.com/dwn/{button['data-url']}"
+                return utils.validate_download_url(candidate)
             if 'data-url-ext' in button.attrs:
-                return button['data-url-ext']
+                candidate = button['data-url-ext']
+                return utils.validate_download_url(candidate)
+    except ValueError as e:
+        logging.warning(f"Uptodown returned disallowed URL: {e}")
     except Exception as e:
         logging.debug(f"Could not fetch version URL: {e}")
     return None

@@ -2,6 +2,7 @@ import json
 import logging
 import time
 from pathlib import Path
+from urllib.parse import urljoin, urlparse
 # Platform modules are imported for download_platform(), which resolves them
 # dynamically through globals()[platform] (# noqa: F401).
 from src import (
@@ -17,32 +18,124 @@ from src import (
     playstore,
 )
 
+_MAX_REDIRECTS = 5
+_REDIRECT_STATUSES = {301, 302, 303, 307, 308}
+
+
+def _get_header(headers, name: str) -> str | None:
+    if not headers:
+        return None
+    val = headers.get(name)
+    if val is not None:
+        return val
+    lowered = name.lower()
+    for key, value in headers.items():
+        if str(key).lower() == lowered:
+            return value
+    return None
+
+
+def _validated_get(
+    url: str,
+    *,
+    headers: dict | None = None,
+    stream: bool = False,
+    max_redirects: int = _MAX_REDIRECTS,
+):
+    """Perform a GET request validating the initial URL and every redirect hop."""
+    current_url = utils.validate_download_url(url)
+
+    for hop in range(max_redirects + 1):
+        req_headers = dict(headers) if headers else {}
+        parsed_host = (urlparse(current_url).hostname or "").lower()
+        if parsed_host == "apkmirror.com" or parsed_host.endswith(".apkmirror.com"):
+            req_headers.setdefault("Referer", "https://www.apkmirror.com/")
+
+        res = session.get(
+            current_url,
+            headers=req_headers,
+            stream=stream,
+            allow_redirects=False,
+        )
+
+        if res.status_code in _REDIRECT_STATUSES:
+            location = _get_header(res.headers, "location")
+            if hasattr(res, "close"):
+                res.close()
+            if not location:
+                raise ValueError(
+                    f"Redirect response ({res.status_code}) missing Location header for {current_url}"
+                )
+            if hop >= max_redirects:
+                raise ValueError(
+                    f"Too many redirects (>{max_redirects}) while downloading {url}"
+                )
+            next_url = urljoin(current_url, location)
+            current_url = utils.validate_download_url(next_url)
+            continue
+
+        res.raise_for_status()
+        final_url = getattr(res, "url", None) or current_url
+        return res, final_url
+
+    raise ValueError(f"Too many redirects (>{max_redirects}) while downloading {url}")
+
+
+def _validate_playstore_local_path(result: str, base_dir: Path | None = None) -> Path:
+    """Ensure a Play Store local path resolves to a regular file inside the working directory."""
+    if not isinstance(result, str) or not result.strip():
+        raise ValueError("Play Store returned an empty local path")
+
+    expected_dir = (base_dir or Path.cwd()).resolve()
+    candidate = Path(result)
+    try:
+        resolved = candidate.resolve(strict=True)
+    except OSError as e:
+        raise ValueError(f"Invalid Play Store local path {result!r}: {e}") from e
+
+    if not resolved.is_relative_to(expected_dir):
+        raise ValueError(
+            f"Play Store local path {result!r} resolves outside expected directory {str(expected_dir)!r}"
+        )
+    if not resolved.is_file():
+        raise ValueError(f"Play Store local path {result!r} is not a regular file")
+
+    return resolved
+
+
 def download_resource(url: str, name: str = None) -> Path:
-    headers = {}
-    if "apkmirror.com" in url:
-        headers["Referer"] = "https://www.apkmirror.com/"
-    res = session.get(url, headers=headers, stream=True)
-    res.raise_for_status()
-    final_url = res.url
+    res, final_url = _validated_get(url, stream=True)
+    try:
+        if not name:
+            raw_name = utils.extract_filename(res, fallback_url=final_url)
+            safe_name = utils.sanitize_download_filename(raw_name)
+            download_dir = Path.cwd().resolve()
+            resolved_target = (download_dir / safe_name).resolve()
+            if resolved_target.parent != download_dir:
+                raise ValueError(
+                    f"Sanitized filename {safe_name!r} escapes download directory"
+                )
+            filepath = Path(safe_name)
+        else:
+            filepath = Path(name)
 
-    if not name:
-        name = utils.extract_filename(res, fallback_url=final_url)
+        total_size = int(res.headers.get('content-length', 0))
+        downloaded_size = 0
 
-    filepath = Path(name)
-    total_size = int(res.headers.get('content-length', 0))
-    downloaded_size = 0
+        with filepath.open("wb") as file:
+            for chunk in res.iter_content(chunk_size=8192):
+                if chunk:
+                    file.write(chunk)
+                    downloaded_size += len(chunk)
 
-    with filepath.open("wb") as file:
-        for chunk in res.iter_content(chunk_size=8192):
-            if chunk:
-                file.write(chunk)
-                downloaded_size += len(chunk)
+        logging.info(
+            f"URL: {final_url} [{downloaded_size}/{total_size}] -> \"{filepath}\" [1]"
+        )
 
-    logging.info(
-        f"URL: {final_url} [{downloaded_size}/{total_size}] -> \"{filepath}\" [1]"
-    )
-
-    return filepath
+        return filepath
+    finally:
+        if hasattr(res, "close"):
+            res.close()
 
 def download_required(source: str) -> tuple[list[Path], str]:
     source_path = Path("sources") / f"{source}.json"
@@ -99,9 +192,12 @@ def download_from_bundle(bundle_info: dict) -> tuple[list[Path], str]:
     logging.info(f"Downloading bundle from {bundle_url}")
     
     # Download the bundle JSON
-    with session.get(bundle_url) as res:
-        res.raise_for_status()
+    res, _ = _validated_get(bundle_url, stream=False)
+    try:
         bundle_data = res.json()
+    finally:
+        if hasattr(res, "close"):
+            res.close()
     
     downloaded_files = []
     
@@ -187,13 +283,12 @@ def download_platform(
             return None, None, []
 
         try:
-            # PlaystoreDownloader returns a local file path, not an HTTP URL.
-            result_path = Path(result)
-            if result_path.exists() and result_path.is_file():
-                logging.info(f"Using local file from {platform}: {result_path}")
-                filepath = result_path
+            if platform == "playstore":
+                # Only Play Store returns a local merged APK path; enforce workspace containment.
+                filepath = _validate_playstore_local_path(result)
+                logging.info(f"Using local file from {platform}: {filepath}")
             else:
-                # All other sources return an HTTP URL — download it.
+                # All other sources must return a validated HTTP(S) URL.
                 filepath = download_resource(result)
 
             # Verify the downloaded APK version and package if it's an .apk file
@@ -226,6 +321,11 @@ def download_platform(
                 return filepath, actual_vn or target_version, []
 
             return filepath, target_version, []
+        except ValueError as e:
+            logging.warning(
+                f"Rejected download from {platform} for {app_name} v{target_version}: {e}"
+            )
+            return None, None, []
         except Exception as e:
             logging.error(f"Download failed for {app_name} v{target_version} on {platform}: {e}")
             return None, None, []
