@@ -1,9 +1,10 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import {
-  Search, X, ChevronDown, CheckCircle2, XCircle, Download,
+  ChevronDown, CheckCircle2, XCircle, Download,
   Plus, Minus, Zap, ExternalLink, Calendar, Package, Globe
 } from 'lucide-react';
 import { ChangelogViewer } from '../components/ChangelogViewer';
+import { SearchInput } from '../components/SearchInput';
 import { formatTimeAgo } from '../utils/dateUtils';
 
 const DL_LABELS = {
@@ -147,25 +148,13 @@ export function LogsPage() {
 
       {/* Search + status filter */}
       <div className="flex flex-col sm:flex-row gap-2">
-        <div className="relative flex-1">
-          <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none" />
-          <input
-            type="text"
-            placeholder="Search by app, source, or version…"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            className="w-full h-10 pl-9 pr-9 bg-background border border-border rounded-lg text-sm placeholder:text-muted-foreground focus:outline-none focus:border-foreground transition-colors"
-          />
-          {searchQuery && (
-            <button
-              onClick={() => setSearchQuery('')}
-              className="absolute right-2 top-1/2 -translate-y-1/2 w-6 h-6 flex items-center justify-center rounded-md text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
-              aria-label="Clear search"
-            >
-              <X size={14} />
-            </button>
-          )}
-        </div>
+        <SearchInput
+          label="Search build logs by app, source, or version"
+          placeholder="Search by app, source, or version…"
+          value={searchQuery}
+          onChange={(e) => setSearchQuery(e.target.value)}
+          onClear={() => setSearchQuery('')}
+        />
         <div className="flex gap-1 p-1 rounded-lg border border-border bg-card self-start">
           {['all', 'success', 'failed'].map(s => (
             <button
