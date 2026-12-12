@@ -31,6 +31,7 @@ from bs4 import BeautifulSoup
 from curl_cffi import requests as cffi_requests
 
 _BASE = "https://apkcombo.com"
+SUPPORTS_ARCH = False
 
 # Use a modern Chrome fingerprint — APKCombo is much lighter than APKMirror CF
 _SESSION = None
