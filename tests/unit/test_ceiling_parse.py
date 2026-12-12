@@ -77,3 +77,30 @@ def test_a_version_quoted_inside_a_description_is_not_counted() -> None:
 def test_no_output_means_no_versions() -> None:
     assert ceiling_from_outputs("") == ()
     assert ceiling_from_outputs("INFO: Package name: com.example\n") == ()
+
+
+def test_a_bundle_that_does_not_contain_the_app_says_so() -> None:
+    """Netflix's bundle used to look empty; a real 'no patches' is a different fact."""
+    from engine.freshness.patch_ceiling import _bundle_has_no_patches
+
+    assert _bundle_has_no_patches(
+        "WARN: No compatible versions found in: /tmp/patches-2.5.0.mpp"
+    )
+    assert not _bundle_has_no_patches(
+        "Most common compatible versions:\n\t21.35.448 (262 patches)"
+    )
+
+
+def test_netflix_names_its_release_with_a_build_suffix() -> None:
+    """Captured 2026-12-12 from k4z3x0r/kazexor-patches v1.115.0.
+
+    The line is "9.95.0 build 3 74836 (69 patches)". Requiring the version to be
+    followed by "(", "[" or end of line rejected it, so netflix was reported
+    unbuildable while its bundle carried 69 patches for exactly that release.
+    """
+    output = (
+        "INFO: Package name: com.netflix.mediaclient\n"
+        "Most common compatible versions:\n"
+        "\t9.95.0 build 3 74836 (69 patches)\n"
+    )
+    assert ceiling_from_outputs(output) == ("9.95.0",)

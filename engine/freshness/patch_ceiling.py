@@ -50,11 +50,29 @@ DEFAULT_BUNDLE_REPO = "MorpheApp/morphe-patches"
 #: component is bounded at five digits so a bare versionCode
 #: (``7078272282``) is not mistaken for a version; later components are
 #: allowed ten, because that is where the build number lives.
-_VERSION_LINE = re.compile(r"^\s*(\d{1,5}(?:\.\d{1,10}){1,4})(?=\s*(?:\(|\[|-|$))")
+_VERSION_LINE = re.compile(
+    r"^\s*(\d{1,5}(?:\.\d{1,10}){1,4})(?=\s|$|\(|\[)"
+)
 #: `list-patches --with-versions` prints each accepted version alone on an
 #: indented line. Matching the whole line stops a version quoted inside a
 #: description ("works with Reddit 2026.40.0 and newer") from counting.
 _VERSION_ONLY = re.compile(r"^\s+(\d{1,5}(?:\.\d{1,10}){1,4})\s*$")
+
+#: What the patcher prints when it opened a bundle and found nothing for the
+#: package. Distinct from a failure: the bundle is readable, the app is simply
+#: not in it. Netflix has no bundle in the Morphe ecosystem that lists
+#: ``com.netflix.mediaclient``, and that is a different fact from a dead mirror.
+_NO_PATCHES_MARKERS = (
+    "no compatible versions found",
+    "no patches found",
+    "no applicable patches",
+)
+
+
+def _bundle_has_no_patches(output: str) -> bool:
+    """True when the CLI read the bundle and found no patches for the package."""
+    text = (output or "").lower()
+    return any(marker in text for marker in _NO_PATCHES_MARKERS)
 
 
 def _gh_token() -> str | None:
@@ -327,7 +345,13 @@ def _resolve_url_ceiling(
             continue
         merged = ceiling_from_outputs(versions_output, patches_output)
         if not merged:
-            errors.append(f"{channel}: CLI returned no versions")
+            if _bundle_has_no_patches(versions_output) or _bundle_has_no_patches(patches_output):
+                # The CLI opened the bundle and looked for this package. Saying
+                # "CLI returned no versions" blames the reader for a bundle that
+                # does not contain the app at all.
+                errors.append(f"{channel}: {repo} publishes no patches for {package}")
+            else:
+                errors.append(f"{channel}: CLI returned no versions")
             continue
         bundle = Bundle(
             source=repo,
