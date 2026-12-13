@@ -92,6 +92,34 @@ def test_rollback_without_authorisation_is_refused() -> None:
     assert d.status == STATUS_REGRESSION
 
 
+def test_a_published_build_with_metadata_is_not_a_regression() -> None:
+    """Run 48934653158 refused to start with "REGRESSION: twitter, netflix".
+
+    The published strings were ``12.50.0-prod.01`` and ``9.95.0 build 3 74836``;
+    the public releases are ``12.50.0`` and ``9.95.0``. Those are the same
+    releases, and the run must proceed.
+    """
+    netflix = decide(
+        "netflix",
+        public="9.95.0",
+        ceiling="9.95.0",
+        previous="9.95.0 build 3 74836",
+        package="com.netflix.mediaclient",
+        force=True,
+    )
+    assert netflix.status != STATUS_REGRESSION
+
+    twitter = decide(
+        "twitter",
+        public="12.50.0",
+        ceiling="12.41.0",
+        previous="12.50.0-prod.01",
+        package="com.twitter.android",
+        force=True,
+    )
+    assert twitter.status != STATUS_REGRESSION
+
+
 def test_already_at_the_newest_is_skipped_not_rebuilt() -> None:
     """A skip spends nothing. It is not a freshness claim, so it is not UP_TO_DATE."""
     d = decide("youtube", public="21.35.448", ceiling="21.35.448", previous="21.35.448")

@@ -20,7 +20,11 @@ def get_latest_version(app_name: str, config: dict) -> str:
                 versions = [span.text for span in version_spans]
                 
                 if versions:
-                    highest_version = max(versions)
+                    # Compare as versions, not as strings. `max()` on the raw
+                    # text picks "6.38.9" over "6.38.12" because "9" > "1", so
+                    # Uptodown was reporting 6.38.9 for an app whose page says
+                    # 6.38.12.
+                    highest_version = max(versions, key=utils.normalize_version)
                     logging.info(f"Found version {highest_version} for {app_name}")
                     return highest_version
             elif response.status_code == 404:

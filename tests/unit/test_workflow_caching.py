@@ -265,12 +265,19 @@ def test_morphe_cli_cached_by_release_tag_in_resolve_and_live() -> None:
         assert cache_with.get("path") == "tools/morphe-cli.jar"
         assert cache_with.get("key") == f"morphe-cli-${{{{ steps.{tag_step_id}.outputs.tag }}}}"
 
+        tag_ref = f"${{{{ steps.{tag_step_id}.outputs.tag }}}}"
         download_steps = [
             s
             for s in steps
-            if "gh release download" in str(s.get("run", "")) and "MorpheApp/morphe-cli" in str(s.get("run", ""))
+            if (
+                ("gh release download" in str(s.get("run", "")) and "MorpheApp/morphe-cli" in str(s.get("run", "")))
+                or "fetch-patcher.sh" in str(s.get("run", ""))
+            )
         ]
-        assert len(download_steps) == 1, f"{workflow_path.name}:{job_name} must have conditional gh release download"
+        assert len(download_steps) == 1, f"{workflow_path.name}:{job_name} must have conditional morphe-cli download"
+        assert tag_ref in str(download_steps[0].get("run", "")), (
+            f"{workflow_path.name}:{job_name} download step must pin resolved tag {tag_ref}"
+        )
         cond = str(download_steps[0].get("if", ""))
         assert f"steps.{cache_id}.outputs.cache-hit != 'true'" in cond
 
@@ -310,7 +317,9 @@ def test_morphe_cli_shared_as_artifact_between_resolve_and_build() -> None:
     assert "continue-on-error" not in morphe_downloads[0]
 
     for step in build_steps:
-        assert "gh release download" not in str(step.get("run", "")), "build must not call gh release download"
+        run_cmd = str(step.get("run", ""))
+        assert "gh release download" not in run_cmd, "build must not call gh release download"
+        assert "fetch-patcher.sh" not in run_cmd, "build must not call fetch-patcher.sh"
 
     build_sha_steps = [
         s for s in build_steps if "sha256sum tools/morphe-cli.jar" in str(s.get("run", ""))
@@ -326,8 +335,9 @@ def test_no_new_continue_on_error_entries() -> None:
         for step in job["steps"]:
             assert "continue-on-error" not in step, f"tests.yml:{job_name} step must not set continue-on-error"
 
-    # build.yml must have zero continue-on-error entries in resolve/build and
-    # only the pre-existing outcome-* artifact download in publish.
+    # build.yml must have zero continue-on-error entries in resolve/build, only
+    # the pre-existing outcome-* artifact download in publish, and only the
+    # upstream keepalive tag step (outside the resolve -> verify -> publish path).
     build_jobs = _parse_workflow_jobs(BUILD_WORKFLOW)
     for job_name, job in build_jobs.items():
         assert job["continue-on-error"] is None, f"build.yml:{job_name} must not set continue-on-error"
@@ -336,5 +346,8 @@ def test_no_new_continue_on_error_entries() -> None:
             assert len(coe_steps) == 1
             assert coe_steps[0].get("uses") == "actions/download-artifact@v4"
             assert coe_steps[0].get("with", {}).get("pattern") == "outcome-*"
+        elif job_name == "keepalive":
+            assert len(coe_steps) == 1
+            assert coe_steps[0].get("name") == "Write and remove a throwaway tag"
         else:
             assert coe_steps == [], f"build.yml:{job_name} must not have continue-on-error steps"

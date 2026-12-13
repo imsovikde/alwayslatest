@@ -98,6 +98,27 @@ def test_silence_is_not_judged() -> None:
     assert src._forced_shortfall(0, 0) is None
 
 
+def test_a_build_that_applies_no_patch_at_all_is_refused() -> None:
+    """--continue-on-error exits 0 with an output file when every patch missed.
+
+    Without this guard a mirror serving the wrong variant produced a stock APK
+    that the audit would label BUILD.
+    """
+    reason = src._none_applied(0, 12)
+    assert reason is not None
+    assert "12 failed patch" in reason
+    assert "unpatched" in reason
+
+
+def test_one_applied_patch_clears_the_zero_patch_guard() -> None:
+    """The floor is one applied patch, not a quality judgement."""
+    assert src._none_applied(1, 200) is None
+
+
+def test_no_patch_lines_is_not_a_zero_patch_build() -> None:
+    assert src._none_applied(0, 0) is None
+
+
 def test_the_download_plan_keeps_the_latest_retry() -> None:
     """The retry was documented and unreachable: the downgrade guard cut it.
 
