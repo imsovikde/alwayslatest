@@ -126,6 +126,7 @@ prevented a silent permanent loss: `netflix` would have been skipped as
 | `48908110569` | success (25.8 m) | first full-catalogue attempt: 27 jobs green, 11 APKs; `freshness.json` said `BUILD 0` because the build wrote `BUILT` and the publisher only knew `BUILD` |
 | `48913642539` | success (22.9 m) | 13 `BUILD` measured correctly, then **zero** APKs attached: the verify step's `${APP_NAME}` was unset and its empty-dir guard counted the repository |
 | `48924196086` | success (29.1 m) | 24 apps built and audited; 22 attached, because the prune deleted the two whose names had spaces |
+| `48934653158` | failure (4 m) | resolve refused to start: `REGRESSION: twitter, netflix`. Both were false — the *published* strings `12.50.0-prod.01` and `9.95.0 build 3 74836` were being read as newer than the public `12.50.0` / `9.95.0`. Fixed in `version.parse`, which now keeps only the leading dotted-numeric run |
 
 The `tests` workflow (unit + live) ran on every push and finished `success`
 each time.
@@ -186,6 +187,12 @@ each time.
 - A patch bundle can move backwards. `paresh`'s sdmse bundle tops out at
   `1.7.3-rc0` while the release holds `2.2.3-rc0`; the build refuses the older
   fallback and keeps the newer published build rather than downgrading it.
+- Version names carry build metadata that is not part of the version. Only the
+  leading dotted-numeric run is compared, so `9.95.0 build 3 74836` and
+  `12.50.0-prod.01` equal `9.95.0` and `12.50.0`. Without that, a published
+  build looks newer than the release it came from and `resolve` refuses the run
+  with a `REGRESSION` that is not real. The cost: two builds of the same base
+  version with different build counters compare equal.
 - APK Signature Scheme v2/v3 only, key from CI secrets. Rotating the key forces
   every installed user to uninstall first; see `docs/RUNBOOK.md`.
 - The repository redistributes patched builds of proprietary applications. That

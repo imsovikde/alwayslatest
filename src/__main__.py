@@ -815,7 +815,11 @@ def run_build(app_name: str, source: str, arch: str = "universal", report: dict 
         print(f"APK built: {signed_apk.name}")
         _set_outcome(
             status=getenv("ALWAYSLATEST_SUCCESS_STATUS") or "BUILT",
-            version=safe_version,
+            # The audit records the versionName as the app reports it; only the
+            # filename is sanitized. Storing the filename form here made
+            # freshness.json say `9.95.0_build_3_74836` for a release whose
+            # version is `9.95.0 build 3 74836`.
+            version=version,
             file=signed_apk.name,
             arch=arch,
             failed_patches=_failed_patch_names(),
