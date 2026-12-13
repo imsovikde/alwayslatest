@@ -260,6 +260,12 @@ jobs:
           # One more attempt costs about a minute and cannot make the app worse.
           if [ "$code" = "3" ]; then
             echo "::warning::$APP_NAME: nothing obtainable for $LAST on the first try; retrying once"
+            # A 3 can be reached after a download succeeded: the monotonic guard
+            # refuses a mirror's older file by returning a skip. That file is
+            # still on disk, and the verify step stages anything named
+            # `${APP_NAME}-*`, so a failed retry could publish the very build the
+            # guard just refused. Start the retry from a clean workspace.
+            rm -f ./*.apk
             set +e
             ALWAYSLATEST_TARGET_VERSION="$LAST" ALWAYSLATEST_FORCE="$LAST_FORCE" python -m src
             code=$?
