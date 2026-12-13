@@ -132,6 +132,24 @@ def _forced_shortfall(applied: int, failed: int) -> str | None:
     )
 
 
+def _none_applied(applied: int, failed: int) -> str | None:
+    """A build that applied no patch at all is a stock app with a new label.
+
+    This holds for every run, not only forced ones. A native build can be
+    handed an APK the bundle does not recognise just as easily: a mirror can
+    serve a different variant or a different app under the requested package,
+    and ``--continue-on-error`` then skips every patch while still exiting 0
+    with an output file. Silence (no per-patch lines) is not judged here;
+    only a run that reported failures and applied none.
+    """
+    if applied == 0 and failed > 0:
+        return (
+            f"the patcher reported {failed} failed patch(es) and applied none; "
+            f"the output would be an unpatched app"
+        )
+    return None
+
+
 def _record_failed_patches(app_name: str, output: str):
     """Record the patches the CLI reported as failed for this app."""
     failed_patches = _patch_results(output)[1]
@@ -171,8 +189,11 @@ def _review_patch_telemetry(app_name, output, version, input_apk, output_apk) ->
     _write_outcome()
 
     if getenv("ALWAYSLATEST_FORCE") != "1":
-        return
-    shortfall = _forced_shortfall(len(applied), len(failed))
+        shortfall = _none_applied(len(applied), len(failed))
+    else:
+        shortfall = _none_applied(len(applied), len(failed)) or _forced_shortfall(
+            len(applied), len(failed)
+        )
     if not shortfall:
         return
 
