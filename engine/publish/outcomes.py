@@ -153,19 +153,34 @@ def apply_outcomes(payload: dict, outcomes: Iterable[dict], assets: list | None 
             _note(row, outcome.get("reason") or "the build job failed")
 
     if assets is not None:
-        arrived = {a.get("app") for a in assets if isinstance(a, dict) and a.get("app")}
+        arrived: dict[str, dict[str, Any]] = {}
+        for asset in assets:
+            if isinstance(asset, dict) and asset.get("app") and asset.get("name"):
+                arrived.setdefault(asset["app"], asset)
         for row in payload.get("apps", []):
             if row.get("status") not in (STATUS_BUILD, STATUS_PATCH_GAP):
                 continue
             if not row.get("built_version"):
                 continue
-            if row.get("app") in arrived:
+            shipped = arrived.get(row.get("app"))
+            if shipped:
+                # Name the file the version came from. Without this the audit
+                # says "spotify 9.2.8.2987" and leaves a reader to guess which
+                # of the release's assets that is; the filename carries the
+                # architecture and the patch source. sha256 lets the download
+                # be checked against the file that was actually signed.
+                row["asset"] = shipped.get("name")
+                row["sha256"] = shipped.get("sha256")
+                row["size_bytes"] = shipped.get("size_bytes")
                 continue
             # The job said it built something and no file reached the release.
             # Claiming BUILD here is how an app silently stops being rebuilt.
             row["status"] = STATUS_FAILED
             row["built_version"] = None
             row["behind"] = None
+            row["asset"] = None
+            row["sha256"] = None
+            row["size_bytes"] = None
             _note(
                 row,
                 "the build job reported an artifact but no file reached the "
