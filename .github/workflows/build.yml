@@ -59,11 +59,7 @@ jobs:
       - name: Fetch the patcher
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          mkdir -p tools
-          gh release download --repo MorpheApp/morphe-cli --pattern '*all.jar' --dir tools --clobber
-          mv tools/*all.jar tools/morphe-cli.jar
-          ls -la tools
+        run: bash .github/scripts/fetch-patcher.sh
 
       - name: Take the release's own audit as the previous state
         env:
@@ -86,9 +82,6 @@ jobs:
           else:
               print("previous: none")
           PY
-
-      - name: Install test dependencies
-        run: pip install pytest
 
       - name: Resolve freshness
         env:
@@ -190,10 +183,7 @@ jobs:
       - name: Fetch the patcher
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          mkdir -p tools
-          gh release download --repo MorpheApp/morphe-cli --pattern '*all.jar' --dir tools --clobber
-          mv tools/*all.jar tools/morphe-cli.jar
+        run: bash .github/scripts/fetch-patcher.sh
 
       - name: Restore signing key
         if: env.SIGNING_KEYSTORE_B64 != ''
@@ -211,7 +201,12 @@ jobs:
           KEY_PASS: ${{ secrets.SIGNING_KEY_PASS }}
           KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
         run: |
-          python -m pip install -r requirements.txt
+          for attempt in 1 2 3; do
+            python -m pip install -q -r requirements.txt && break
+            echo "::warning::pip install failed (attempt $attempt of 3)"
+            sleep $((attempt * 10))
+          done
+          python -c "import bs4, curl_cffi, dotenv, github"
           mkdir -p outcomes
           TARGET="${{ matrix.target }}"
           FALLBACK="${{ matrix.fallback }}"
@@ -407,7 +402,13 @@ jobs:
         continue-on-error: true
 
       - name: Install engine dependencies
-        run: python -m pip install -r requirements.txt
+        run: |
+          for attempt in 1 2 3; do
+            python -m pip install -q -r requirements.txt && break
+            echo "::warning::pip install failed (attempt $attempt of 3)"
+            sleep $((attempt * 10))
+          done
+          python -c "import bs4, curl_cffi, dotenv, github"
 
       - name: Record what was actually built
         run: |
@@ -574,3 +575,34 @@ jobs:
               print(f"::warning::FAILED: {', '.join(failed)}")
           print("no regressions")
           PY
+
+  keepalive:
+    name: keep the schedule alive
+    needs: resolve
+    # GitHub disables scheduled workflows in a public repository after 60 days
+    # without repository activity, and workflow runs are not activity. This
+    # build only publishes releases, which writes no ref, so a pipeline that
+    # works perfectly for two months would still switch itself off.
+    #
+    # One throwaway tag produces the same push event a commit does, without
+    # putting an automated commit in the history. The tag is removed again, so
+    # nothing accumulates. Runs even when resolve failed: a red run still
+    # counts as a day the repository was touched.
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Write and remove a throwaway tag
+        # A 502 from the refs API must not turn an otherwise complete run red;
+        # the next daily run writes another tag.
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          sha=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
+          tag="keepalive-$GITHUB_RUN_ID"
+          gh api -X POST "repos/$GITHUB_REPOSITORY/git/refs" \
+            -f ref="refs/tags/$tag" -f sha="$sha" > /dev/null
+          gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/tags/$tag" > /dev/null
+          echo "tagged $tag at $sha, then removed it"
