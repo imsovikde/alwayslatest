@@ -3,8 +3,7 @@
 What this repository does, what it was observed to do, and what has not been
 observed. It is written from run logs, release assets and downloaded artifacts.
 
-Last updated: 2026-12-13, after run `49119129596` (commit `f4f7e7f`). The
-hardening in `43e74db` is tested but has not finished a live run.
+Last updated: 2026-12-13, after run `49122512935` (commit `43e74db`).
 
 ---
 
@@ -14,12 +13,12 @@ hardening in `43e74db` is tested but has not finished a live run.
 > could be patched at the time of the run, and the distance to the public
 > release is published alongside it.
 
-From the release's own `freshness.json` for run `49119129596`, generated
-`2026-12-13T14:09:34Z`:
+From the release's own `freshness.json` for run `49122512935`, generated
+`2026-12-13T14:41:35Z`:
 
 | App | Status | Target | Built |
 |---|---|---|---|
-| 1-1-1-1 | `SKIP` | 6.38.12 | - |
+| 1-1-1-1 | `BUILD` | 6.38.12 | 6.38.12 |
 | adm | `PATCH_GAP` | 14.0.44 | 14.0.39 |
 | brave | `PATCH_GAP` | 1.101.63 | 1.99.57 |
 | chess | `BUILD` | 4.10.36 | 4.10.36-googleplay |
@@ -48,8 +47,8 @@ From the release's own `freshness.json` for run `49119129596`, generated
 | youtube | `PATCH_GAP` | 21.50.522 | 21.35.448 |
 | youtube-music | `BUILD` | 9.50.51 | 9.50.51 |
 
-Counts: `BUILD 18`, `PATCH_GAP 7`, `SKIP 2`, `FAILED 1`, `REGRESSION 0`. That
-is 25 apps with a measured build out of 28.
+Counts: `BUILD 19`, `PATCH_GAP 7`, `SKIP 1`, `FAILED 1`, `REGRESSION 0`. That
+is 26 apps with a measured build out of 28.
 
 `BUILD` means the newest public release was built. `PATCH_GAP` means the build
 job produced something older than the public release, and the row names both
@@ -77,10 +76,15 @@ Four rows explain themselves:
 dotted-numeric run is compared, so a published build no longer looks newer than
 the release it came from.
 
+`1-1-1-1` is a plain `BUILD` at the exact public version `6.38.12`. It was one
+of the three apps with no build, and it now comes from a source added the same
+day: APKMirror carries it as a `.apkm` bundle, which the engine merges with
+APKEditor before patching.
+
 ## 2. Artifacts that exist
 
-Run `49119129596` attached 25 APKs. The release holds 27 assets in total:
-those 25 APKs, `freshness.json`, and `RELEASE_NOTES.md`.
+Run `49122512935` attached 26 APKs. The release holds 28 assets in total:
+those 26 APKs, `freshness.json`, and `RELEASE_NOTES.md`.
 
 Each built row maps to exactly one APK, matched the way the publisher matches
 them, by app-name prefix:
@@ -94,7 +98,7 @@ checked by `apksigner` and `aapt2` in the build job.
 
 ## 3. What a green run means now
 
-Four guards decide it, and one of them is new in `43e74db`.
+Four guards decide it, and all four were observed in run `49122512935`.
 
 A per-app anomaly is recorded instead of stopping the catalogue. `resolve`
 writes the plan, names any `REGRESSION` or `FAILED` row on stdout, and exits 0.
@@ -115,6 +119,12 @@ The release is checked against the audit after upload. `missing_from_release`
 compares the APKs that arrived with the assets the release holds, canonically,
 and publish fails if any build is absent. That closes the class of bug that let
 run `48924196086` report 24 builds while holding 22.
+
+Run `49122512935` exercised all four at once. `resolve` finished green with one
+`FAILED` row (`duolingo`) and one `SKIP` row (`minimalwidgets`), and still
+dispatched 27 builds. Every build job finished green. Publish printed
+`built 26 apk(s); the release holds 28 asset(s)` and then
+`every build is present in the release`.
 
 A run can still be red, and should be:
 
@@ -142,16 +152,22 @@ A run can still be red, and should be:
 | `48988699672` | **schedule** | failure | the same comparison, and the whole matrix was skipped |
 | `49117264966` | **schedule** | failure (5.4 m) | `REGRESSION: twitter`; the same comparison, fixed in `f4f7e7f` |
 | `49119129596` | dispatch | success (29.2 m) | 25 apps built, 25 assets attached, `brave`'s first APK, audit and release in 1:1 agreement |
+| `49122512935` | dispatch | success (28.0 m) | 26 apps built and attached, `1-1-1-1` at the exact public `6.38.12`, resolve green while one row was `FAILED` and one was `SKIP` |
 
 The two scheduled runs both failed in `resolve`, so no daily rebuild has ever
-completed on its own. The cron is registered at `30 0 * * *`.
+completed on its own. The cron is registered at `30 0 * * *`, and the next
+scheduled run is the first one that will execute the repaired path.
 
 ## 5. Verified
 
 - `python -m pytest tests/unit -q` gives 130 passed and exit 0.
 - The workflow YAML parses, with jobs `resolve`, `build` and `publish`.
-- Release `latest` for run `49119129596`: 25 built rows, 25 APK assets, none
-  claimed and absent, none present and unclaimed.
+- Release `latest` for run `49122512935`: 26 built rows, 26 APK assets, none
+  claimed and absent, none present and unclaimed, no app holding two assets.
+- Publish's own log for that run: `built 26 apk(s); the release holds 28
+  asset(s)` followed by `every build is present in the release`.
+- `1-1-1-1` built `6.38.12`, the exact public version, into
+  `1-1-1-1-arm64-v8a-morphe-patches-v6.38.12.apk`.
 - APKMirror, live: `/apk/cloudflare/1-1-1-1-faster-safer-internet/` exists,
   `get_latest_version` returns `6.38.12`, and `get_download_link` resolves a
   `download.php` URL. All three releases tested (`6.38.12`, `6.38.11`,
@@ -173,12 +189,10 @@ completed on its own. The cron is registered at `30 0 * * *`.
 
 ## 6. Not verified
 
-- **Run `49122512935` is the first run of `43e74db`.** The retry, the release
-  check and the resolve summary have no live evidence until it finishes, and
-  neither has the `1-1-1-1` build.
 - **No APK has been installed or run.** Signing, package and versionName are
   checked. What the patched apps do is not.
-- **No scheduled run has completed.** Both attempts failed in `resolve`.
+- **No scheduled run has completed.** Both attempts failed in `resolve`, before
+  the fix. The next one at `30 0 * * *` is the first live test of that path.
 - **The `REGRESSION` gate has never fired live** at the publish stage, because
   no public release has been observed moving backwards.
 - **`minimalwidgets` has no observed download path**, and `duolingo` has no
@@ -225,9 +239,11 @@ completed on its own. The cron is registered at `30 0 * * *`.
 
 ## 8. What would close the last two apps
 
-`1-1-1-1` needs nothing further. `apps/apkmirror/1-1-1-1.json` was added in
-`43e74db`, and the source resolved both the version and a download URL in a live
-probe. The next run either publishes an APK or says why not.
+`1-1-1-1` is closed. `apps/apkmirror/1-1-1-1.json` resolved the version and the
+download link, and run `49122512935` published `6.38.12`.
+
+`duolingo` needs a patch bundle that lists `com.duolingo`. None of the 23
+sources in `sources/` does.
 
 `minimalwidgets` needs a source that carries it. The two candidates are a Google
 account in CI, which would let `gplaydl` download the free app from Play, or a
