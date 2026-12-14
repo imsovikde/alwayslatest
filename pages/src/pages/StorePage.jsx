@@ -1,5 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
-import { createPortal } from 'react-dom';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   PackageSearch,
   Clock,
@@ -14,6 +13,7 @@ import {
 import { PatchChangelogsSection } from '../components/PatchChangelogsSection';
 import { AppCard } from '../components/AppCard';
 import { FilterBar } from '../components/FilterBar';
+import { ModalDialog } from '../components/ModalDialog';
 import { formatTimeAgo } from '../utils/dateUtils';
 import { getAppMeta } from '../utils/appMeta';
 
@@ -26,24 +26,11 @@ export function StorePage() {
   const [loading, setLoading] = useState(true);
   const [showObtainiumModal, setShowObtainiumModal] = useState(false);
   const [copied, setCopied] = useState(false);
+  const obtainiumTriggerRef = useRef(null);
 
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedSource, setSelectedSource] = useState('all');
   const [selectedCategory, setSelectedCategory] = useState('all');
-
-  useEffect(() => {
-    if (!showObtainiumModal) return;
-    const handleKeyDown = (e) => {
-      if (e.key === 'Escape') setShowObtainiumModal(false);
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    const originalOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    return () => {
-      window.removeEventListener('keydown', handleKeyDown);
-      document.body.style.overflow = originalOverflow;
-    };
-  }, [showObtainiumModal]);
 
   useEffect(() => {
     Promise.allSettled([
@@ -194,6 +181,7 @@ export function StorePage() {
 
         <div className="flex items-center gap-2 flex-wrap">
           <button
+            ref={obtainiumTriggerRef}
             onClick={() => setShowObtainiumModal(true)}
             className="flex items-center gap-1.5 h-9 px-3.5 rounded-xl border border-border text-xs sm:text-[13px] font-semibold bg-card hover:bg-muted active:scale-[0.98] transition-all shadow-xs"
           >
@@ -331,92 +319,83 @@ export function StorePage() {
         )}
       </section>
 
-      {/* Obtainium Modal rendered in Portal directly under document.body */}
-      {showObtainiumModal && typeof document !== 'undefined' && createPortal(
-        <div
-          className="fixed inset-0 z-[100] flex items-center justify-center p-3.5 sm:p-6 bg-black/75 backdrop-blur-xs transition-opacity"
+      {/* Obtainium Modal using native dialog */}
+      <ModalDialog
+        open={showObtainiumModal}
+        onClose={() => setShowObtainiumModal(false)}
+        ariaLabel="Obtainium setup"
+        returnFocusRef={obtainiumTriggerRef}
+      >
+        <button
           onClick={() => setShowObtainiumModal(false)}
+          className="absolute top-4 right-4 w-8 h-8 flex items-center justify-center rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
+          aria-label="Close"
         >
-          <div
-            className="bg-card border border-border rounded-2xl w-full max-w-lg p-5 sm:p-6 relative max-h-[88dvh] overflow-y-auto shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
-            role="dialog"
-            aria-modal="true"
-            aria-label="Obtainium setup"
-          >
-            <button
-              onClick={() => setShowObtainiumModal(false)}
-              className="absolute top-4 right-4 w-8 h-8 flex items-center justify-center rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
-              aria-label="Close"
-            >
-              <X size={17} />
-            </button>
+          <X size={17} />
+        </button>
 
-            <div className="flex items-center gap-3 mb-4 pr-8">
-              <div className="w-10 h-10 rounded-xl bg-muted flex items-center justify-center shrink-0 border border-border">
-                <Smartphone size={20} className="text-foreground" />
-              </div>
-              <div>
-                <h3 className="text-base font-bold">Obtainium auto-updates</h3>
-                <p className="text-xs text-muted-foreground">Auto-update every APK seamlessly in the background</p>
-              </div>
-            </div>
-
-            <div className="space-y-1.5 mb-4">
-              <label className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-                Bulk import URL
-              </label>
-              <div className="flex items-center gap-2">
-                <input
-                  type="text"
-                  readOnly
-                  value={BULK_URL}
-                  onFocus={(e) => e.target.select()}
-                  className="flex-1 h-10 bg-background border border-border rounded-xl px-3 text-xs font-mono focus:outline-none focus:border-foreground min-w-0"
-                />
-                <button
-                  onClick={() => {
-                    navigator.clipboard.writeText(BULK_URL);
-                    setCopied(true);
-                    setTimeout(() => setCopied(false), 2000);
-                  }}
-                  className="flex items-center gap-1.5 h-10 px-3.5 bg-foreground text-background rounded-xl text-xs font-semibold hover:opacity-90 active:scale-[0.98] transition-all shrink-0"
-                >
-                  {copied ? <Check size={14} /> : <Copy size={14} />}
-                  <span>{copied ? 'Copied' : 'Copy'}</span>
-                </button>
-              </div>
-            </div>
-
-            <div className="space-y-2 text-xs text-muted-foreground bg-muted/40 border border-border rounded-xl p-3.5 mb-4">
-              <p className="font-semibold text-foreground">How to import:</p>
-              <ol className="list-decimal list-inside space-y-1 pl-1">
-                <li>Install and open <strong className="text-foreground">Obtainium</strong> on your Android phone.</li>
-                <li>Tap <strong className="text-foreground">+ Add App</strong> → select <strong className="text-foreground">Import / Export</strong>.</li>
-                <li>Choose <strong className="text-foreground">Import from URL</strong> and paste the link above.</li>
-              </ol>
-            </div>
-
-            <div className="flex items-center justify-between pt-1 flex-wrap gap-2">
-              <a
-                href={`${import.meta.env.BASE_URL}obtainium.json`}
-                download="obtainium.json"
-                className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground font-medium transition-colors"
-              >
-                <Download size={13} />
-                <span>Download obtainium.json</span>
-              </a>
-              <button
-                onClick={() => setShowObtainiumModal(false)}
-                className="h-9 px-4 bg-foreground text-background rounded-xl text-xs font-semibold hover:opacity-90 transition-opacity"
-              >
-                Done
-              </button>
-            </div>
+        <div className="flex items-center gap-3 mb-4 pr-8">
+          <div className="w-10 h-10 rounded-xl bg-muted flex items-center justify-center shrink-0 border border-border">
+            <Smartphone size={20} className="text-foreground" />
           </div>
-        </div>,
-        document.body
-      )}
+          <div>
+            <h3 className="text-base font-bold">Obtainium auto-updates</h3>
+            <p className="text-xs text-muted-foreground">Auto-update every APK seamlessly in the background</p>
+          </div>
+        </div>
+
+        <div className="space-y-1.5 mb-4">
+          <label className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+            Bulk import URL
+          </label>
+          <div className="flex items-center gap-2">
+            <input
+              type="text"
+              readOnly
+              value={BULK_URL}
+              onFocus={(e) => e.target.select()}
+              className="flex-1 h-10 bg-background border border-border rounded-xl px-3 text-xs font-mono focus:outline-none focus:border-foreground min-w-0"
+            />
+            <button
+              onClick={() => {
+                navigator.clipboard.writeText(BULK_URL);
+                setCopied(true);
+                setTimeout(() => setCopied(false), 2000);
+              }}
+              className="flex items-center gap-1.5 h-10 px-3.5 bg-foreground text-background rounded-xl text-xs font-semibold hover:opacity-90 active:scale-[0.98] transition-all shrink-0"
+            >
+              {copied ? <Check size={14} /> : <Copy size={14} />}
+              <span>{copied ? 'Copied' : 'Copy'}</span>
+            </button>
+          </div>
+        </div>
+
+        <div className="space-y-2 text-xs text-muted-foreground bg-muted/40 border border-border rounded-xl p-3.5 mb-4">
+          <p className="font-semibold text-foreground">How to import:</p>
+          <ol className="list-decimal list-inside space-y-1 pl-1">
+            <li>Install and open <strong className="text-foreground">Obtainium</strong> on your Android phone.</li>
+            <li>Tap <strong className="text-foreground">+ Add App</strong> → select <strong className="text-foreground">Import / Export</strong>.</li>
+            <li>Choose <strong className="text-foreground">Import from URL</strong> and paste the link above.</li>
+          </ol>
+        </div>
+
+        <div className="flex items-center justify-between pt-1 flex-wrap gap-2">
+          <a
+            href={`${import.meta.env.BASE_URL}obtainium.json`}
+            download="obtainium.json"
+            className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground font-medium transition-colors"
+          >
+            <Download size={13} />
+            <span>Download obtainium.json</span>
+          </a>
+          <button
+            onClick={() => setShowObtainiumModal(false)}
+            className="h-9 px-4 bg-foreground text-background rounded-xl text-xs font-semibold hover:opacity-90 transition-opacity"
+          >
+            Done
+          </button>
+        </div>
+      </ModalDialog>
     </div>
   );
 }
