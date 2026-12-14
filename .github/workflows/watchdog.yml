@@ -1,0 +1,47 @@
+name: watchdog
+
+# The daily build is registered at 00:30 UTC. GitHub's scheduler may delay a
+# run or drop it entirely; the 00:30 run on 2026-12-14 was never created. This
+# workflow is a second, independent chance: four hours later it checks whether
+# a build is running or finished within the last 20 hours, and asks for one if
+# not. It never duplicates work and it owns none of the build's logic.
+#
+# It is deliberately a separate file. A broken build workflow still fails
+# loudly on its own run page; the watchdog's job is only to make sure that run
+# is started at all.
+
+on:
+  schedule:
+    - cron: '30 4 * * *'
+  workflow_dispatch:
+    inputs:
+      force:
+        description: Dispatch a build even when a recent one succeeded
+        type: boolean
+        default: false
+
+permissions:
+  actions: write
+  contents: read
+
+concurrency:
+  group: alwayslatest-watchdog
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: start the daily build if it is missing
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check for today's build
+        env:
+          # Dispatching a workflow needs actions: write. The repository's
+          # GITHUB_TOKEN has it through the permissions block above; a user
+          # token is preferred only so the dispatched run shows a person as
+          # its actor rather than github-actions[bot].
+          GH_TOKEN: ${{ secrets.CUSTOM_GH_TOKEN || secrets.GITHUB_TOKEN }}
+          FORCE: ${{ inputs.force }}
+        run: python .github/scripts/watchdog.py
