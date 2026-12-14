@@ -56,3 +56,32 @@ def test_behind_by() -> None:
     assert v.behind_by("21.35.448", "21.49.127") == "minor+14"
     assert v.behind_by("21.49.127", "21.35.448") == "ahead"
     assert v.behind_by("20.10.1", "21.10.1") == "major+1"
+
+
+@pytest.mark.parametrize(
+    "published,public",
+    [
+        ("9.95.0 build 3 74836", "9.95.0"),
+        ("12.50.0-prod.01", "12.50.0"),
+        ("2.2.3-rc0", "2.2.3"),
+        ("351.11 - Stable", "351.11"),
+    ],
+)
+def test_build_metadata_is_not_a_newer_version(published: str, public: str) -> None:
+    """A release must not be a regression against itself.
+
+    Run 48934653158 died in resolve with ``REGRESSION: twitter, netflix``.
+    Those two rows carried the *published* strings ``12.50.0-prod.01`` and
+    ``9.95.0 build 3 74836`` while the public release is ``12.50.0`` and
+    ``9.95.0``. Reading the trailing digits as version components made the
+    published build look newer than the release it came from.
+    """
+    assert v.eq(published, public)
+    assert not v.lt(public, published)
+    assert not v.gt(published, public)
+
+
+def test_a_contiguous_build_number_is_still_a_component() -> None:
+    """Gboard's build number is joined by dots, so it is part of the version."""
+    assert v.parse("18.8.3.1022711984") == (18, 8, 3, 1022711984)
+    assert v.gt("18.8.3.1022711984", "18.8.3.999")

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from engine.publish.assets import asset_identity, plan_prune
+from engine.publish.assets import asset_identity, missing_from_release, plan_prune
 
 
 def test_identity_of_a_real_asset() -> None:
@@ -37,6 +37,35 @@ def test_other_apps_are_never_touched() -> None:
     existing = ["reddit-arm64-v8a-morphe-v2026.40.0.apk", "twitter-arm64-v8a-piko-v12.39.0-prod.01.apk"]
     incoming = ["youtube-universal-morphe-v21.35.448.apk"]
     assert plan_prune(existing, incoming) == []
+
+
+def test_a_build_that_never_reached_the_release_is_named() -> None:
+    """The release claimed 24 builds and held 22, and nothing noticed.
+
+    Discord and netflix were uploaded and then deleted by the same run's prune,
+    because GitHub had rewritten the spaces in their names to dots. The audit
+    kept saying the versions were published. This is the check that turns that
+    into a failure instead of a 404.
+    """
+    built = [
+        "discord-arm64-v8a-morphe-v351.11 - Stable.apk",
+        "youtube-universal-morphe-v21.35.448.apk",
+        "netflix-arm64-v8a-morphe-v9.95.0 build 3 74836.apk",
+    ]
+    held = [
+        "youtube-universal-morphe-v21.35.448.apk",
+        # The host's own naming. Same file, so it is present.
+        "discord-arm64-v8a-morphe-v351.11...Stable.apk",
+    ]
+    assert missing_from_release(built, held) == [
+        "netflix-arm64-v8a-morphe-v9.95.0 build 3 74836.apk"
+    ]
+
+
+def test_nothing_missing_when_every_build_is_held() -> None:
+    built = ["youtube-universal-morphe-v21.35.448.apk"]
+    assert missing_from_release(built, built) == []
+    assert missing_from_release([], ["freshness.json"]) == []
 
 
 def test_unknown_filenames_are_left_alone() -> None:

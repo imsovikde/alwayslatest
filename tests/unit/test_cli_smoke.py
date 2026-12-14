@@ -329,3 +329,77 @@ def test_existing_release_assets_use_the_shape_gh_returns(monkeypatch, tmp_path)
     assert "youtube-universal-morphe-v21.35.448.apk" in body
     assert "191.6 MB" in body, "the size comes from gh's `size`, not `size_bytes`"
     assert "freshness.json" not in body.split("## Held in the release")[1].split("## ")[0]
+
+
+def _previous_audit(app: str, version: str, tmp_path) -> Path:
+    from engine.freshness import to_json
+
+    payload = to_json(
+        [
+            fm.FreshnessRecord(
+                app=app,
+                package="com.google.android.youtube",
+                arch="universal",
+                status=fm.STATUS_BUILD,
+                public={"version": version},
+                ceiling={"max_version": version},
+                target=version,
+                built_version=version,
+            )
+        ],
+        generated_at="2026-12-12T00:00:00Z",
+    )
+    path = tmp_path / "previous.json"
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    return path
+
+
+def test_one_app_anomaly_does_not_withhold_the_other_apps(monkeypatch, tmp_path) -> None:
+    """Three scheduled runs died here and the catalogue got nothing.
+
+    Run 48934653158 wrote a complete 28-row plan and then returned 1 because
+    twitter's *published* version string compared above its own public release.
+    `needs: resolve` skipped the whole build matrix, so an anomaly about one row
+    delivered nothing at all - twice in a row, plus a third run that died of the
+    same comparison before it could be fixed.
+
+    The row must still be recorded, and must still carry no target: that is what
+    keeps `cmd_matrix` from building it.
+    """
+    monkeypatch.setattr(cli, "resolve_public", _stub_public("21.30.0"))
+    monkeypatch.setattr(cli, "resolve_ceiling", _stub_ceiling("21.35.448"))
+    monkeypatch.setattr(cli, "probe_mirrors", lambda *a, **k: ())
+    monkeypatch.setattr(cli, "find_java", lambda: "/usr/bin/java")
+
+    previous = _previous_audit("youtube", "21.35.448", tmp_path)
+    out = tmp_path / "freshness.json"
+
+    code = cli.main(
+        ["freshness", "--apps", "youtube", "--previous", str(previous),
+         "--out", str(out), "--force"]
+    )
+
+    assert code == 0, "one row's anomaly must not stop the run"
+    row = json.loads(out.read_text(encoding="utf-8"))["apps"][0]
+    assert row["status"] == fm.STATUS_REGRESSION
+    assert row["target"] is None, "a refused row must never be planned"
+
+    matrix = tmp_path / "matrix.json"
+    assert cli.main(["matrix", "--in", str(out), "--out", str(matrix)]) == 0
+    assert json.loads(matrix.read_text(encoding="utf-8"))["include"] == []
+
+
+def test_strict_still_fails_a_manual_audit_on_the_same_rows(monkeypatch, tmp_path) -> None:
+    monkeypatch.setattr(cli, "resolve_public", _stub_public("21.30.0"))
+    monkeypatch.setattr(cli, "resolve_ceiling", _stub_ceiling("21.35.448"))
+    monkeypatch.setattr(cli, "probe_mirrors", lambda *a, **k: ())
+    monkeypatch.setattr(cli, "find_java", lambda: "/usr/bin/java")
+
+    previous = _previous_audit("youtube", "21.35.448", tmp_path)
+    out = tmp_path / "freshness.json"
+
+    code = cli.main(
+        ["freshness", "--apps", "youtube", "--previous", str(previous),
+         "--out", str(out), "--force", "--strict"]
+    )
+    assert code == 1, "--strict is the opt-in audit gate"

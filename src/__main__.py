@@ -54,9 +54,15 @@ def _write_outcome():
 
 
 def _outcome_exit_code() -> int:
-    return {"BUILT": 0, "PATCH_GAP": 0, "SKIP": 3, "PATCH_FAILED": 4}.get(
-        _OUTCOME.get("status"), 1
-    )
+    # STOCK exits 4 like PATCH_FAILED: a fallback may still exist, and the
+    # workflow decides what to do with a run that produced nothing usable.
+    return {
+        "BUILT": 0,
+        "PATCH_GAP": 0,
+        "SKIP": 3,
+        "PATCH_FAILED": 4,
+        "STOCK": 4,
+    }.get(_OUTCOME.get("status"), 1)
 
 
 def _failed_patch_names() -> list[str]:
@@ -132,6 +138,53 @@ def _forced_shortfall(applied: int, failed: int) -> str | None:
     )
 
 
+def _none_applied(applied: int, failed: int) -> str | None:
+    """A build that applied no patch at all is a stock app with a new label.
+
+    This holds for every run, not only forced ones. A native build can be
+    handed an APK the bundle does not recognise just as easily: a mirror can
+    serve a different variant or a different app under the requested package,
+    and ``--continue-on-error`` then skips every patch while still exiting 0
+    with an output file. Silence (no per-patch lines) is not judged here;
+    only a run that reported failures and applied none.
+    """
+    if applied == 0 and failed > 0:
+        return (
+            f"the patcher reported {failed} failed patch(es) and applied none; "
+            f"the output would be an unpatched app"
+        )
+    return None
+
+
+def _stock_only(applied: list[str], injected: list[str] | None) -> str | None:
+    """Why a build that applied only the injected global patch is stock.
+
+    Every app is handed at least one patch the engine injects by download
+    source: "Change installer source", or "Disable Play Store updates" for a
+    Play download. The bundle is supposed to contribute the rest.
+
+    On 2026-12-14 pinterest, truecaller, brave, spotify and youtube each
+    reported ``Applying 1 patches...`` and that one was the injected patch:
+    every patch in their bundle had been filtered out as incompatible with the
+    version that was obtained, ``--continue-on-error`` exited 0, and a stock
+    APK was published. truecaller's row even said ``BUILD``. Changing the
+    installer attribution is not patching an app, so there is nothing to
+    publish and the job must say so instead.
+    """
+    if not applied or not injected:
+        return None
+    injected_names = {name.strip() for name in injected if name and name.strip()}
+    if not injected_names:
+        return None
+    if {name.strip() for name in applied} <= injected_names:
+        names = ", ".join(sorted(injected_names))
+        return (
+            f"the patch bundle has no patch that applies to this release; only "
+            f"the engine-injected {names} would apply, which leaves a stock app"
+        )
+    return None
+
+
 def _record_failed_patches(app_name: str, output: str):
     """Record the patches the CLI reported as failed for this app."""
     failed_patches = _patch_results(output)[1]
@@ -150,14 +203,25 @@ def _record_failed_patches(app_name: str, output: str):
     out_path.write_text(json.dumps(data, indent=2), encoding="utf-8")
 
 
-def _review_patch_telemetry(app_name, output, version, input_apk, output_apk) -> None:
-    """Count what the CLI reported and refuse a forced run that did almost nothing.
+def _review_patch_telemetry(
+    app_name,
+    output,
+    version,
+    input_apk,
+    output_apk,
+    injected: list[str] | None = None,
+) -> None:
+    """Count what the CLI reported and refuse a run that did almost nothing.
 
     Runs on both the clean-exit and the abort path. The abort path is the one
     that matters: ``run_process`` raises before returning, so counting only
     after a successful call meant the guard never saw the run it was written
     for — the 2026-12-11 forced YouTube attempt aborted during the rebuild and
     the numbers were lost.
+
+    ``injected`` is the list of patches the engine adds itself. A result whose
+    applied set is contained in that list is a stock app, whatever the exit
+    code says.
     """
     applied, failed = _patch_results(output)
     _record_failed_patches(app_name, output)
@@ -170,19 +234,29 @@ def _review_patch_telemetry(app_name, output, version, input_apk, output_apk) ->
     # page reads, and it must survive a caller that swallows SystemExit.
     _write_outcome()
 
-    if getenv("ALWAYSLATEST_FORCE") != "1":
-        return
-    shortfall = _forced_shortfall(len(applied), len(failed))
+    stock = _stock_only(applied, injected)
+    if stock:
+        shortfall = stock
+    elif getenv("ALWAYSLATEST_FORCE") != "1":
+        shortfall = _none_applied(len(applied), len(failed))
+    else:
+        shortfall = _none_applied(len(applied), len(failed)) or _forced_shortfall(
+            len(applied), len(failed)
+        )
     if not shortfall:
         return
 
-    logging.error(f"[alwayslatest] refusing forced result: {shortfall}")
+    logging.error(f"[alwayslatest] refusing result: {shortfall}")
     for path in (input_apk, output_apk):
         try:
             path.unlink(missing_ok=True)
         except OSError:
             pass
-    _set_outcome(status="PATCH_FAILED", target=version, reason=shortfall)
+    _set_outcome(
+        status="STOCK" if stock else "PATCH_FAILED",
+        target=version,
+        reason=shortfall,
+    )
     _write_outcome()
     raise SystemExit(4)
             
@@ -255,6 +329,29 @@ def _below_published(version: str | None, previous: str | None) -> bool:
     from engine.freshness.version import lt
 
     return lt(utils.strip_arch_suffix(version), previous)
+
+
+def _served_newer(version: str | None, requested: str | None) -> bool:
+    """True when a mirror served a release above the one that was asked for.
+
+    The download plan's second entry is the vendor's "latest", and it exists
+    only for mirror lag: APKPure can be a release behind Play, and an older
+    build is published as a ``PATCH_GAP``. A *newer* one is never the version
+    that was asked for. On 2026-12-14 spotify's fallback asked for the bundle's
+    ceiling ``9.2.4.2644``, every mirror refused it, "latest" returned
+    ``9.2.8.2987``, and the patcher applied the one injected installer patch to
+    a release the bundle does not know. YouTube's ``21.35.448`` fallback did
+    the same with ``21.50.522-SECONDARY``. Both were published as if built.
+    """
+    if not version or not requested:
+        return False
+    from engine.freshness.version import lt
+
+    try:
+        return lt(utils.strip_arch_suffix(requested), version)
+    except Exception:
+        return False
+
 
 
 def run_build(app_name: str, source: str, arch: str = "universal", report: dict = None) -> str:
@@ -383,6 +480,7 @@ def run_build(app_name: str, source: str, arch: str = "universal", report: dict 
     target_override = (getenv("ALWAYSLATEST_TARGET_VERSION") or "").strip()
     allow_downgrade = getenv("ALWAYSLATEST_ALLOW_DOWNGRADE") == "1"
     previous_version = (getenv("ALWAYSLATEST_PREVIOUS_VERSION") or "").strip()
+    requested_target = target_override or None
     if target_override:
         logging.info(f"[alwayslatest] engine target: {target_override}")
         supported_versions = _download_plan(target_override)
@@ -475,6 +573,28 @@ def run_build(app_name: str, source: str, arch: str = "universal", report: dict 
                 reason=f"no mirror served {ver or 'latest'}",
             )
             continue # Try next version
+
+        # --- AlwaysLatest: "latest" may be older, never newer ----------------
+        # See _served_newer. A fallback exists to find an *older* release the
+        # bundle can patch; when every mirror refuses that release and the
+        # vendor's "latest" comes back newer than the bundle's ceiling, patching
+        # it produces a stock app that the audit would still call built.
+        if ver is None and _served_newer(version, requested_target):
+            logging.warning(
+                f"[alwayslatest] refusing {version}: it is newer than the "
+                f"requested {requested_target}"
+            )
+            _set_outcome(
+                status="SKIP",
+                target=requested_target,
+                reason=(
+                    f"no mirror served {requested_target}, the newest version the "
+                    f"bundle supports; the only obtainable release ({version}) is "
+                    f"newer than that"
+                ),
+            )
+            input_apk.unlink(missing_ok=True)
+            continue
 
         # --- AlwaysLatest: monotonic guard ---------------------------------
         # A build below the already-published version is never produced by
@@ -659,9 +779,12 @@ def run_build(app_name: str, source: str, arch: str = "universal", report: dict 
                         ver,
                         input_apk,
                         output_apk,
+                        dynamic_includes,
                     )
                     raise
-                _review_patch_telemetry(app_name, output, ver, input_apk, output_apk)
+                _review_patch_telemetry(
+                    app_name, output, ver, input_apk, output_apk, dynamic_includes
+                )
             else:
                 logging.info("Using ReVanced patching system...")
                 cli_name = Path(cli).name.lower()
@@ -815,7 +938,11 @@ def run_build(app_name: str, source: str, arch: str = "universal", report: dict 
         print(f"APK built: {signed_apk.name}")
         _set_outcome(
             status=getenv("ALWAYSLATEST_SUCCESS_STATUS") or "BUILT",
-            version=safe_version,
+            # The audit records the versionName as the app reports it; only the
+            # filename is sanitized. Storing the filename form here made
+            # freshness.json say `9.95.0_build_3_74836` for a release whose
+            # version is `9.95.0 build 3 74836`.
+            version=version,
             file=signed_apk.name,
             arch=arch,
             failed_patches=_failed_patch_names(),
@@ -950,7 +1077,13 @@ if __name__ == "__main__":
         _write_outcome()
         raise
     except BaseException as exc:
-        if _OUTCOME.get("status") not in ("PATCH_FAILED", "BUILT", "PATCH_GAP", "SKIP"):
+        if _OUTCOME.get("status") not in (
+            "PATCH_FAILED",
+            "STOCK",
+            "BUILT",
+            "PATCH_GAP",
+            "SKIP",
+        ):
             _set_outcome(
                 status="FAILED",
                 reason=f"{type(exc).__name__}: {exc}"[-600:],

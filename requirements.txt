@@ -1,5 +1,9 @@
-PyGithub
-beautifulsoup4
-curl-cffi
-gplaydl
-python-dotenv
+# Exact pins. The pipeline runs unattended once a day and its failures are
+# expensive to diagnose from a red run, so a new major release of a scraper
+# dependency must not arrive by surprise. Bump these deliberately, with a
+# workflow_dispatch run to prove the catalogue still builds.
+PyGithub==2.11.0
+beautifulsoup4==4.15.0
+curl-cffi==0.17.1
+gplaydl==4.4.0
+python-dotenv==1.2.4

@@ -9,6 +9,13 @@ examples from this catalogue:
 
 Comparing those as strings puts "18.8.3" after "18.58.3" and "21.9.1" after
 "21.10.1". Everything in this module exists so that never happens.
+
+Only the leading dotted-numeric run is the version. Whatever follows is build
+metadata or a channel: Netflix publishes ``9.95.0 build 3 74836`` and piko-newx
+targets ``12.50.0-prod.01``. Reading those trailing digits as version
+components made each of them look *newer* than its own base, so a release that
+was already published resolved as a regression against itself and the run
+refused to start (``REGRESSION: twitter, netflix`` on 2026-12-12).
 """
 
 from __future__ import annotations
@@ -37,12 +44,11 @@ _ARCH_SUFFIXES = (
     "-universal",
 )
 
-_CHANNEL_SUFFIX = re.compile(
-    r"[-_.](googleplay|release|stable|prod|rc\d*|beta\d*|alpha\d*|dev\d*)$",
-    re.IGNORECASE,
-)
-
 _LEADING = re.compile(r"^[vV](?=\d)")
+
+#: The version is the leading dotted-numeric run: ``9.95.0`` out of
+#: ``9.95.0 build 3 74836``, ``12.50.0`` out of ``12.50.0-prod.01``.
+_VERSION_PREFIX = re.compile(r"^\d+(?:\.\d+)*")
 
 
 class VersionError(ValueError):
@@ -63,15 +69,29 @@ def strip_arch_suffix(version: str) -> str:
 def parse(version: str) -> tuple[int, ...]:
     """Turn a version string into a comparable tuple of integers.
 
-    Non-numeric segments are dropped, so Discord's ``351.11.-.Stable`` yields
-    ``(351, 11)``. Leading ``v`` and a trailing channel or ABI suffix are
-    removed before the digits are collected.
+    Only the leading dotted-numeric run counts, plus one exception: when the
+    string carries a *purely numeric* dotted tail after an ABI or channel word,
+    that tail is build metadata and is dropped too. Concretely:
+
+    ``351.11.-.Stable``       -> (351, 11)
+    ``9.95.0 build 3 74836``  -> (9, 95, 0)
+    ``12.50.0-prod.01``       -> (12, 50, 0)
+    ``18.8.3.1022711984``     -> (18, 8, 3, 1022711984)
+
+    The dotted run is kept whole when it is contiguous, which is why Gboard's
+    build number stays a component: it is joined by dots, not by a suffix. When
+    the string does not start with a digit the digits are collected as before,
+    so odd inputs still compare instead of raising.
     """
     if version is None:
         raise VersionError("version is None")
-    text = strip_arch_suffix(str(version))
+    text = strip_arch_suffix(str(version)).strip()
     text = _LEADING.sub("", text)
-    text = _CHANNEL_SUFFIX.sub("", text)
+
+    prefix = _VERSION_PREFIX.match(text)
+    if prefix:
+        return tuple(int(part) for part in prefix.group(0).split("."))
+
     parts = re.findall(r"\d+", text)
     if not parts:
         raise VersionError(f"no numeric component in version {version!r}")

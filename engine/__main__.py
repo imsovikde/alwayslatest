@@ -205,17 +205,31 @@ def cmd_freshness(args: argparse.Namespace) -> int:
     print()
     print(f"written {args.out}  ({len(records)} apps)")
 
+    if not records:
+        print("NO PLAN: the catalogue produced no rows")
+        return 2
+
     regressions = [r for r in records if r.status == STATUS_REGRESSION]
     failed = [r for r in records if r.status == STATUS_FAILED]
+
+    # A per-app anomaly is a report about one app, not a broken pipeline. The
+    # plan above is already written and complete. Run 48934653158 wrote all 28
+    # rows and then returned 1 because twitter's *published* version string
+    # compared above its own public release; the build matrix was never
+    # dispatched and the release got nothing. Three consecutive scheduled runs
+    # died that way. Refusing to start never protected anything here: a
+    # REGRESSION row carries no target, so `cmd_matrix` already refuses to
+    # build it, and publish reports it after publishing everything else.
+    # `--strict` keeps the old behaviour for a manual audit.
     if regressions:
-        print("REGRESSION: " + ", ".join(r.app for r in regressions))
-        return 1
+        print("REGRESSION (recorded, not built): " + ", ".join(r.app for r in regressions))
     if failed:
-        # A FAILED row is a report, not an emergency: an unreachable bundle or a
-        # blocked mirror is a fact about the world, not a broken pipeline. It
-        # still fails --strict so a workflow can choose.
-        print("FAILED: " + ", ".join(f"{r.app}({(r.notes or ['?'])[0][:80]})" for r in failed))
-        return 1 if args.strict else 0
+        print(
+            "FAILED (recorded, not built): "
+            + ", ".join(f"{r.app}({(r.notes or ['?'])[0][:80]})" for r in failed)
+        )
+    if args.strict and (regressions or failed):
+        return 1
     return 0
 
 

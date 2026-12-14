@@ -15,7 +15,7 @@ from __future__ import annotations
 import re
 from typing import Iterable
 
-__all__ = ["asset_identity", "plan_prune"]
+__all__ = ["asset_identity", "plan_prune", "missing_from_release"]
 
 # youtube-universal-morphe-v21.35.448.apk
 # youtube-music-arm64-v8a-morphe-v9.35.54.apk
@@ -90,3 +90,19 @@ def plan_prune(existing: Iterable[str], incoming: Iterable[str]) -> list[str]:
         if identity in incoming_ids:
             doomed.append(name)
     return sorted(doomed)
+
+
+def missing_from_release(built: Iterable[str], held: Iterable[str]) -> list[str]:
+    """APKs this run built that the release does not actually hold.
+
+    The audit is written from what arrived, so a build that is missing from the
+    release is a contradiction: ``freshness.json`` claims a version, the body
+    lists a filename, and a caller that downloads it gets a 404. That is exactly
+    what happened when prune deleted the two assets it had uploaded under
+    host-sanitised names, and the release claimed 24 builds while holding 22.
+
+    ``held`` is compared canonically, because GitHub rewrites spaces to dots on
+    upload and the stored name is not the local one.
+    """
+    held_canonical = {_canonical(name) for name in held}
+    return [name for name in built if _canonical(name) not in held_canonical]
