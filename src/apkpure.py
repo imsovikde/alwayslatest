@@ -4,9 +4,9 @@ import logging
 import time
 import requests as std_requests
 
-from src import session
+from src import session, utils
 from bs4 import BeautifulSoup
-from urllib.parse import quote
+from urllib.parse import quote, urljoin
 
 # Standard browser headers for web scraping (apkpure.net — no Cloudflare)
 HEADERS = {
@@ -381,9 +381,12 @@ def _get_direct_download(slug: str, package: str, version: str) -> str | None:
             tag = soup.select_one(selector)
             if tag and tag.get("href"):
                 href = tag["href"]
-                if href.startswith("http"):
-                    return href
-                return BASE + href
+                candidate = urljoin(BASE, href)
+                try:
+                    return utils.validate_download_url(candidate)
+                except ValueError as e:
+                    logging.warning(f"APKPure: rejected disallowed direct download URL: {e}")
+                    continue
 
     except Exception as e:
         logging.debug(f"APKPure direct download failed for {url}: {e}")
@@ -524,9 +527,10 @@ def get_download_link(version: str, app_name: str, config: dict) -> str | None:
             # Try the href from the listing page if present
             href = chosen.get("href")
             if href:
-                dl_url = href if href.startswith("http") else BASE + href
+                dl_url = urljoin(BASE, href)
                 # Follow the version page to get the actual download link
                 try:
+                    dl_url = utils.validate_download_url(dl_url)
                     resp = _get(dl_url)
                     if resp.status_code == 200:
                         soup = BeautifulSoup(resp.content, "html.parser")
@@ -538,8 +542,16 @@ def get_download_link(version: str, app_name: str, config: dict) -> str | None:
                         ]:
                             tag = soup.select_one(selector)
                             if tag and tag.get("href"):
-                                final = tag["href"]
-                                return final if final.startswith("http") else BASE + final
+                                final = urljoin(BASE, tag["href"])
+                                try:
+                                    return utils.validate_download_url(final)
+                                except ValueError as e:
+                                    logging.warning(
+                                        f"APKPure: rejected disallowed download URL: {e}"
+                                    )
+                                    continue
+                except ValueError as e:
+                    logging.warning(f"APKPure: rejected disallowed version href: {e}")
                 except Exception as e:
                     logging.debug(f"APKPure: failed to follow version href: {e}")
 

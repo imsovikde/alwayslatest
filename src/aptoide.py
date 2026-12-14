@@ -1,7 +1,7 @@
 import base64
 import logging
 from typing import Dict, Optional
-from src import session
+from src import session, utils
 
 BASE_URL = "https://ws75.aptoide.com/api/7/"
 
@@ -51,8 +51,13 @@ def get_download_link(version: str, app_name: str, config: Dict) -> Optional[str
             logging.warning(f"No Aptoide result for {package}")
             return None
         try:
-            return items[0]["file"]["path"]
+            path = items[0]["file"]["path"]
         except (KeyError, IndexError, TypeError):
+            return None
+        try:
+            return utils.validate_download_url(path)
+        except ValueError as e:
+            logging.warning(f"Aptoide returned disallowed download path for {package}: {e}")
             return None
 
     # Find vercode for specific version
@@ -75,9 +80,14 @@ def get_download_link(version: str, app_name: str, config: Dict) -> Optional[str
     url_meta = f"{BASE_URL}getAppMeta?package_name={package}&vercode={vercode}{q}"
     data = _safe_get_json(url_meta) or {}
     try:
-        return data["data"]["file"]["path"]
+        path = data["data"]["file"]["path"]
     except (KeyError, TypeError):
         logging.warning(f"Aptoide meta missing download path for {package}@{vercode}")
+        return None
+    try:
+        return utils.validate_download_url(path)
+    except ValueError as e:
+        logging.warning(f"Aptoide meta returned disallowed download path for {package}@{vercode}: {e}")
         return None
 
 
