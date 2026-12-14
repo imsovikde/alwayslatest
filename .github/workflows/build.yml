@@ -86,21 +86,23 @@ jobs:
       - name: Resolve freshness
         env:
           GH_TOKEN: ${{ secrets.CUSTOM_GH_TOKEN || secrets.GITHUB_TOKEN }}
+          APPS: ${{ github.event.inputs.apps }}
+          FORCE_INPUT: ${{ github.event.inputs.force }}
         run: |
-          APPS="${{ github.event.inputs.apps }}"
-          FORCE=""
-          if [ "${{ github.event.inputs.force }}" = "false" ]; then
+          FORCE_ARGS=()
+          if [ "$FORCE_INPUT" = "false" ]; then
             echo "forced builds disabled for this dispatch"
           else
-            FORCE="--force"
+            FORCE_ARGS=(--force)
           fi
-          if [ -z "$APPS" ]; then
+          IFS=' ' read -r -a app_list <<< "$APPS"
+          if [ "${#app_list[@]}" -eq 0 ]; then
             # No list means every app in patch-config.json. The old default was
             # three apps, which is why the release page never covered the
             # catalogue the README promised.
-            python -m engine freshness $FORCE
+            python -m engine freshness "${FORCE_ARGS[@]}"
           else
-            python -m engine freshness --apps $APPS $FORCE
+            python -m engine freshness --apps "${app_list[@]}" "${FORCE_ARGS[@]}"
           fi
 
       - name: Say what will not be built, and why
@@ -195,6 +197,9 @@ jobs:
           GH_TOKEN: ${{ secrets.CUSTOM_GH_TOKEN || secrets.GITHUB_TOKEN }}
           APP_NAME: ${{ matrix.app }}
           SOURCE: ${{ matrix.source }}
+          TARGET: ${{ matrix.target }}
+          FALLBACK: ${{ matrix.fallback }}
+          MODE: ${{ matrix.mode }}
           ALWAYSLATEST_OUTCOME: outcomes/outcome-${{ matrix.app }}.json
           # The published version is the floor. src refuses a download below
           # it, so a fallback that mirror lag pushed backwards cannot replace a
@@ -213,9 +218,6 @@ jobs:
           done
           python -c "import bs4, curl_cffi, dotenv, github"
           mkdir -p outcomes
-          TARGET="${{ matrix.target }}"
-          FALLBACK="${{ matrix.fallback }}"
-          MODE="${{ matrix.mode }}"
           echo "plan: app=$APP_NAME target=$TARGET fallback=$FALLBACK mode=$MODE"
 
           # exit codes from src: 0 built, 3 nothing obtainable (skip),
@@ -359,17 +361,17 @@ jobs:
             # No APK is not automatically an error: a SKIP spends nothing by
             # design, and that is the whole point of skipping. It is an error
             # only when the job claims something else.
-            outcome="outcomes/outcome-${{ matrix.app }}.json"
+            outcome="outcomes/outcome-$APP_NAME.json"
             status=""
             if [ -f "$outcome" ]; then
               status=$(python -c "import json,sys;print(json.load(open(sys.argv[1])).get('status',''))" "$outcome")
             fi
             echo "outcome status: ${status:-none}"
             if [ "$status" = "SKIP" ] || [ "$status" = "STOCK" ]; then
-              echo "::notice::no APK for ${{ matrix.app }} and none was expected: ${status,,}"
+              echo "::notice::no APK for $APP_NAME and none was expected: ${status,,}"
               exit 0
             fi
-            echo "::error::no verifiable APK produced for ${{ matrix.app }}"
+            echo "::error::no verifiable APK produced for $APP_NAME"
             exit 1
           fi
 
