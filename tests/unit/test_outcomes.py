@@ -48,6 +48,31 @@ def test_a_successful_forced_build_is_recorded_as_built() -> None:
     assert row["behind"] == "0"
 
 
+def test_a_stock_build_is_recorded_as_failed_with_its_reason() -> None:
+    """A run that applied only the injected patch is not a build.
+
+    On 2026-12-14 truecaller's row said BUILD while the APK carried one patch,
+    the engine's "Change installer source". The release must not claim a build
+    it does not hold, and the reason has to survive into freshness.json.
+    """
+    payload = apply_outcomes(
+        _payload(),
+        [
+            {
+                "app": "youtube",
+                "status": "STOCK",
+                "mode": "native",
+                "reason": "the patch bundle has no patch that applies to this release",
+            }
+        ],
+    )
+    row = next(r for r in payload["apps"] if r["app"] == "youtube")
+    assert row["status"] == STATUS_FAILED
+    assert row["built_version"] is None
+    assert any("no patch that applies" in note for note in row["notes"])
+
+
+
 def test_a_forced_build_that_fell_back_publishes_the_gap_not_the_plan() -> None:
     payload = apply_outcomes(
         _payload(),

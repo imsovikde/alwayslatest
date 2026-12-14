@@ -51,6 +51,10 @@ _STATUS_ALIASES = {
     "BUILT": STATUS_BUILD,
     "PATCH_FAILED": STATUS_FAILED,
     "FAILED": STATUS_FAILED,
+    # The patcher exited 0 but applied only the engine-injected installer
+    # patch, so the "build" is a stock app. There is no artifact to publish,
+    # and the row must not claim a build the release does not hold.
+    "STOCK": STATUS_FAILED,
 }
 
 
