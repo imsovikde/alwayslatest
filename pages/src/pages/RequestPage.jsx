@@ -18,6 +18,7 @@ import {
   TriangleAlert,
 } from 'lucide-react';
 import { ChangelogViewer } from '../components/ChangelogViewer';
+import { FormField } from '../components/FormField';
 import { formatTimeAgo } from '../utils/dateUtils';
 import {
   APP_RE,
@@ -92,25 +93,6 @@ function StatusChip({ statusKey, label }) {
       <Icon size={12} className={meta.spin ? 'animate-spin' : ''} />
       {label}
     </span>
-  );
-}
-
-function Field({ label, hint, error, children }) {
-  return (
-    <div>
-      <label className="block text-[11px] font-semibold text-muted-foreground uppercase tracking-wider mb-1.5">
-        {label}
-      </label>
-      {children}
-      {error ? (
-        <p className="flex items-start gap-1.5 text-xs mt-1.5">
-          <TriangleAlert size={12} className="mt-0.5 shrink-0" />
-          <span>{error}</span>
-        </p>
-      ) : (
-        hint && <p className="text-xs text-muted-foreground mt-1.5">{hint}</p>
-      )}
-    </div>
   );
 }
 
@@ -491,42 +473,54 @@ export function RequestPage({ onOpenStore }) {
           <span className="text-[11px] text-muted-foreground">Requires a GitHub account</span>
         </div>
 
-        <Field
+        <FormField
           label="App name"
+          required
+          errorLive="off"
           error={showErrors ? errors.app : ''}
           hint={slug ? `Catalog name: ${slug}` : 'Example: firefox'}
         >
-          <input
-            ref={appInputRef}
-            type="text"
-            value={app}
-            onChange={(e) => setApp(e.target.value)}
-            placeholder="firefox"
-            autoComplete="off"
-            spellCheck="false"
-            className={`${inputClass} ${showErrors && errors.app ? 'border-red-500 focus:border-red-500' : ''}`}
-          />
-        </Field>
+          {(controlProps) => (
+            <input
+              {...controlProps}
+              ref={appInputRef}
+              type="text"
+              value={app}
+              onChange={(e) => setApp(e.target.value)}
+              placeholder="firefox"
+              autoComplete="off"
+              spellCheck="false"
+              className={`${inputClass} ${showErrors && errors.app ? 'border-red-500 focus:border-red-500' : ''}`}
+            />
+          )}
+        </FormField>
 
-        <Field
+        <FormField
           label="Package name"
+          required
+          errorLive="off"
           error={showErrors ? errors.pkg : ''}
           hint="The Android package of the app, as shown on its store page."
         >
-          <input
-            ref={pkgInputRef}
-            type="text"
-            value={pkg}
-            onChange={(e) => setPkg(e.target.value)}
-            placeholder="org.mozilla.firefox"
-            autoComplete="off"
-            spellCheck="false"
-            className={`${inputClass} font-mono ${showErrors && errors.pkg ? 'border-red-500 focus:border-red-500' : ''}`}
-          />
-        </Field>
+          {(controlProps) => (
+            <input
+              {...controlProps}
+              ref={pkgInputRef}
+              type="text"
+              value={pkg}
+              onChange={(e) => setPkg(e.target.value)}
+              placeholder="org.mozilla.firefox"
+              autoComplete="off"
+              spellCheck="false"
+              className={`${inputClass} font-mono ${showErrors && errors.pkg ? 'border-red-500 focus:border-red-500' : ''}`}
+            />
+          )}
+        </FormField>
 
-        <Field
+        <FormField
           label="Patch source"
+          required
+          errorLive="off"
           error={showErrors ? errors.source : ''}
           hint={
             sourceMode === 'custom' && customSourceExists
@@ -536,65 +530,71 @@ export function RequestPage({ onOpenStore }) {
                 : 'Patches are pulled from this repository, same as the rest of the catalog.'
           }
         >
-          <div className="space-y-2">
-            <div className="grid grid-cols-2 gap-1 p-1 rounded-lg border border-border bg-background w-full sm:w-fit sm:min-w-[280px]">
-              {[
-                { id: 'known', label: 'Existing source' },
-                { id: 'custom', label: 'Custom repository' },
-              ].map((option) => (
-                <button
-                  key={option.id}
-                  type="button"
-                  onClick={() => setSourceMode(option.id)}
-                  aria-pressed={sourceMode === option.id}
-                  className={`h-8 inline-flex items-center justify-center rounded-md text-xs font-semibold transition-colors ${
-                    sourceMode === option.id
-                      ? 'bg-foreground text-background'
-                      : 'text-muted-foreground hover:text-foreground hover:bg-muted'
-                  }`}
-                >
-                  {option.label}
-                </button>
-              ))}
-            </div>
-
-            {sourceMode === 'known' ? (
-              <div className="relative">
-                <select
-                  value={source}
-                  onChange={(e) => setSource(e.target.value)}
-                  className={selectClass}
-                  aria-label="Patch source"
-                >
-                  <option value="">Select a source…</option>
-                  {(catalog?.sources || []).map((id) => (
-                    <option key={id} value={id}>
-                      {sourceLabel(id)}
-                    </option>
-                  ))}
-                </select>
-                <ChevronDown
-                  size={14}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none"
-                />
+          {(controlProps) => (
+            <div className="space-y-2">
+              <div className="grid grid-cols-2 gap-1 p-1 rounded-lg border border-border bg-background w-full sm:w-fit sm:min-w-[280px]">
+                {[
+                  { id: 'known', label: 'Existing source' },
+                  { id: 'custom', label: 'Custom repository' },
+                ].map((option) => (
+                  <button
+                    key={option.id}
+                    type="button"
+                    onClick={() => setSourceMode(option.id)}
+                    aria-pressed={sourceMode === option.id}
+                    className={`h-8 inline-flex items-center justify-center rounded-md text-xs font-semibold transition-colors ${
+                      sourceMode === option.id
+                        ? 'bg-foreground text-background'
+                        : 'text-muted-foreground hover:text-foreground hover:bg-muted'
+                    }`}
+                  >
+                    {option.label}
+                  </button>
+                ))}
               </div>
-            ) : (
-              <input
-                ref={repoInputRef}
-                type="text"
-                value={repoUrl}
-                onChange={(e) => setRepoUrl(e.target.value)}
-                placeholder="owner/patch-repository or GitHub URL"
-                autoComplete="off"
-                spellCheck="false"
-                className={`${inputClass} font-mono ${showErrors && errors.source ? 'border-red-500 focus:border-red-500' : ''}`}
-              />
-            )}
-          </div>
-        </Field>
 
-        <Field
+              {sourceMode === 'known' ? (
+                <div className="relative">
+                  <select
+                    {...controlProps}
+                    ref={repoInputRef}
+                    value={source}
+                    onChange={(e) => setSource(e.target.value)}
+                    className={`${selectClass} ${showErrors && errors.source ? 'border-red-500 focus:border-red-500' : ''}`}
+                  >
+                    <option value="">Select a source…</option>
+                    {(catalog?.sources || []).map((id) => (
+                      <option key={id} value={id}>
+                        {sourceLabel(id)}
+                      </option>
+                    ))}
+                  </select>
+                  <ChevronDown
+                    size={14}
+                    aria-hidden="true"
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none"
+                  />
+                </div>
+              ) : (
+                <input
+                  {...controlProps}
+                  ref={repoInputRef}
+                  type="text"
+                  value={repoUrl}
+                  onChange={(e) => setRepoUrl(e.target.value)}
+                  placeholder="owner/patch-repository or GitHub URL"
+                  autoComplete="off"
+                  spellCheck="false"
+                  className={`${inputClass} font-mono ${showErrors && errors.source ? 'border-red-500 focus:border-red-500' : ''}`}
+                />
+              )}
+            </div>
+          )}
+        </FormField>
+
+        <FormField
           label="Architecture"
+          group
           hint="arm64-v8a is optimized for 64-bit devices; universal works across all architectures and falls back automatically if arm64 is unavailable."
         >
           <div className="grid grid-cols-2 gap-1 p-1 rounded-lg border border-border bg-background w-full sm:w-fit sm:min-w-[280px]">
@@ -617,7 +617,7 @@ export function RequestPage({ onOpenStore }) {
               </button>
             ))}
           </div>
-        </Field>
+        </FormField>
 
         {catalog?.error && (
           <p className="flex items-start gap-1.5 text-xs text-muted-foreground">
@@ -640,8 +640,11 @@ export function RequestPage({ onOpenStore }) {
         )}
 
         {showErrors && !valid && (
-          <div className="flex items-center gap-2 rounded-xl border border-destructive/30 bg-destructive/10 px-3.5 py-2.5 text-xs text-foreground">
-            <TriangleAlert size={14} className="shrink-0 text-destructive" />
+          <div
+            role="alert"
+            className="flex items-center gap-2 rounded-xl border border-destructive/30 bg-destructive/10 px-3.5 py-2.5 text-xs text-foreground"
+          >
+            <TriangleAlert size={14} aria-hidden="true" className="shrink-0 text-destructive" />
             <span className="font-medium">Please correct the highlighted fields above before submitting.</span>
           </div>
         )}

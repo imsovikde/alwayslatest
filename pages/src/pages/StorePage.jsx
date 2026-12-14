@@ -14,6 +14,7 @@ import {
 import { PatchChangelogsSection } from '../components/PatchChangelogsSection';
 import { AppCard } from '../components/AppCard';
 import { FilterBar } from '../components/FilterBar';
+import { FormField } from '../components/FormField';
 import { formatTimeAgo } from '../utils/dateUtils';
 import { getAppMeta } from '../utils/appMeta';
 
@@ -362,31 +363,32 @@ export function StorePage() {
               </div>
             </div>
 
-            <div className="space-y-1.5 mb-4">
-              <label className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-                Bulk import URL
-              </label>
-              <div className="flex items-center gap-2">
-                <input
-                  type="text"
-                  readOnly
-                  value={BULK_URL}
-                  onFocus={(e) => e.target.select()}
-                  className="flex-1 h-10 bg-background border border-border rounded-xl px-3 text-xs font-mono focus:outline-none focus:border-foreground min-w-0"
-                />
-                <button
-                  onClick={() => {
-                    navigator.clipboard.writeText(BULK_URL);
-                    setCopied(true);
-                    setTimeout(() => setCopied(false), 2000);
-                  }}
-                  className="flex items-center gap-1.5 h-10 px-3.5 bg-foreground text-background rounded-xl text-xs font-semibold hover:opacity-90 active:scale-[0.98] transition-all shrink-0"
-                >
-                  {copied ? <Check size={14} /> : <Copy size={14} />}
-                  <span>{copied ? 'Copied' : 'Copy'}</span>
-                </button>
-              </div>
-            </div>
+            <FormField label="Bulk import URL" className="mb-4">
+              {(controlProps) => (
+                <div className="flex items-center gap-2">
+                  <input
+                    {...controlProps}
+                    type="text"
+                    readOnly
+                    value={BULK_URL}
+                    onFocus={(e) => e.target.select()}
+                    className="flex-1 h-10 bg-background border border-border rounded-xl px-3 text-xs font-mono focus:outline-none focus:border-foreground min-w-0"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigator.clipboard.writeText(BULK_URL);
+                      setCopied(true);
+                      setTimeout(() => setCopied(false), 2000);
+                    }}
+                    className="flex items-center gap-1.5 h-10 px-3.5 bg-foreground text-background rounded-xl text-xs font-semibold hover:opacity-90 active:scale-[0.98] transition-all shrink-0"
+                  >
+                    {copied ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
+                    <span>{copied ? 'Copied' : 'Copy'}</span>
+                  </button>
+                </div>
+              )}
+            </FormField>
 
             <div className="space-y-2 text-xs text-muted-foreground bg-muted/40 border border-border rounded-xl p-3.5 mb-4">
               <p className="font-semibold text-foreground">How to import:</p>
