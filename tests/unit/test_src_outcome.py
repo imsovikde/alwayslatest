@@ -48,6 +48,11 @@ def test_patch_failed_is_four_and_triggers_the_fallback() -> None:
     assert src._outcome_exit_code() == 4
 
 
+def test_a_stock_result_is_four_so_the_fallback_can_run() -> None:
+    src._set_outcome(status="STOCK", reason="no bundle patch applies")
+    assert src._outcome_exit_code() == 4
+
+
 def test_unrecognised_status_is_one() -> None:
     src._set_outcome(status="FAILED")
     assert src._outcome_exit_code() == 1
@@ -117,6 +122,59 @@ def test_one_applied_patch_clears_the_zero_patch_guard() -> None:
 
 def test_no_patch_lines_is_not_a_zero_patch_build() -> None:
     assert src._none_applied(0, 0) is None
+
+
+def test_a_run_that_applied_only_the_injected_patch_is_stock() -> None:
+    """truecaller 26.48.7 on 2026-12-14: ``Applying 1 patches...``.
+
+    That one patch was the engine's "Change installer source"; the bundle's 38
+    others were filtered out. The job exited 0 and published a stock APK with
+    a BUILD row.
+    """
+    reason = src._stock_only(
+        ["Change installer source"],
+        ["Change installer source"],
+    )
+    assert reason is not None
+    assert "no patch that applies" in reason
+    assert "stock app" in reason
+
+
+def test_one_real_patch_beside_the_injected_one_is_not_stock() -> None:
+    """tiktok 48.2.1 applied its own patches plus the injected one."""
+    assert (
+        src._stock_only(
+            ["Change installer source", "Feed filter"],
+            ["Change installer source"],
+        )
+        is None
+    )
+
+
+def test_stock_needs_both_a_result_and_a_known_injection() -> None:
+    """Silence is not judged, and an empty injection list proves nothing."""
+    assert src._stock_only([], ["Change installer source"]) is None
+    assert src._stock_only(["Change installer source"], []) is None
+    assert src._stock_only(["Change installer source"], None) is None
+
+
+def test_a_latest_download_above_the_requested_fallback_is_refused() -> None:
+    """spotify asked for 9.2.4.2644 and "latest" returned 9.2.8.2987."""
+    assert src._served_newer("9.2.8.2987", "9.2.4.2644")
+    assert src._served_newer("21.50.522-SECONDARY", "21.35.448")
+
+
+def test_mirror_lag_is_not_a_newer_download() -> None:
+    """APKPure served pinterest 14.25.0 for a 14.35.0 target; that is a gap."""
+    assert not src._served_newer("14.25.0", "14.35.0")
+    assert not src._served_newer("1.99.57", "1.101.63")
+    assert not src._served_newer("9.2.4.2644", "9.2.4.2644")
+
+
+def test_no_request_means_nothing_to_compare() -> None:
+    assert not src._served_newer("9.2.8.2987", None)
+    assert not src._served_newer(None, "9.2.4.2644")
+
 
 
 def test_the_download_plan_keeps_the_latest_retry() -> None:
@@ -229,6 +287,61 @@ def test_a_healthy_forced_abort_records_counts_and_does_not_refuse(monkeypatch, 
     written = json.loads((tmp_path / "outcome.json").read_text(encoding="utf-8"))
     assert written.get("status") == "FAILED", "the caller decides the status"
     assert written["patches_applied"] == 132
+
+
+def test_the_telemetry_refuses_a_stock_build(monkeypatch, tmp_path) -> None:
+    """A native run that applied only the injected patch must not publish.
+
+    truecaller 26.48.7 printed ``Applying 1 patches...`` and exited 0. The
+    artifact was a stock APK, and the workflow had no reason to question it.
+    """
+    monkeypatch.delenv("ALWAYSLATEST_FORCE", raising=False)
+    monkeypatch.setenv("ALWAYSLATEST_OUTCOME", str(tmp_path / "outcome.json"))
+    monkeypatch.chdir(tmp_path)
+    input_apk = tmp_path / "in.apk"
+    output_apk = tmp_path / "out.apk"
+    input_apk.write_bytes(b"in")
+    output_apk.write_bytes(b"out")
+    output = "INFO: Applying 1 patches...\nINFO: Applied: Change installer source\n"
+
+    with pytest.raises(SystemExit) as exc:
+        src._review_patch_telemetry(
+            "truecaller",
+            output,
+            "26.48.7",
+            input_apk,
+            output_apk,
+            ["Change installer source"],
+        )
+
+    assert exc.value.code == 4
+    written = json.loads((tmp_path / "outcome.json").read_text(encoding="utf-8"))
+    assert written["status"] == "STOCK"
+    assert "stock app" in written["reason"]
+    assert not input_apk.exists(), "a refused artifact must not survive"
+    assert not output_apk.exists()
+
+
+def test_the_telemetry_allows_a_real_patch_beside_the_injected_one(
+    monkeypatch, tmp_path
+) -> None:
+    """tiktok 48.2.1 applied its own patches as well; that is a build."""
+    monkeypatch.delenv("ALWAYSLATEST_FORCE", raising=False)
+    monkeypatch.setenv("ALWAYSLATEST_OUTCOME", str(tmp_path / "outcome.json"))
+    monkeypatch.chdir(tmp_path)
+
+    src._review_patch_telemetry(
+        "tiktok",
+        "INFO: Applied: Change installer source\nINFO: Applied: Feed filter\n",
+        "48.2.1",
+        tmp_path / "in.apk",
+        tmp_path / "out.apk",
+        ["Change installer source"],
+    )
+
+    written = json.loads((tmp_path / "outcome.json").read_text(encoding="utf-8"))
+    assert written.get("status") == "FAILED", "the caller decides the status"
+    assert written["patches_applied"] == 2
 
 
 def test_the_abort_reason_is_one_line_not_a_stack_trace_tail() -> None:

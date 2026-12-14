@@ -314,6 +314,25 @@ jobs:
           if [ "$code" = "0" ] || [ "$code" = "3" ]; then
             exit 0
           fi
+          # A STOCK refusal means every obtainable release is unpatched by the
+          # bundle: the patcher exited 0, applied only the injected installer
+          # patch, and the engine deleted the output. Publishing that file
+          # would put a stock app on the release under a built label, so the
+          # job records the reason and ends green instead. The fallback above
+          # has already run if one exists.
+          if [ "$code" = "4" ]; then
+            outcome_status=""
+            outcome_file="outcomes/outcome-$APP_NAME.json"
+            if [ -f "$outcome_file" ]; then
+              outcome_status=$(python -c \
+                "import json,sys;print(json.load(open(sys.argv[1])).get('status',''))" \
+                "$outcome_file" 2>/dev/null || true)
+            fi
+            if [ "$outcome_status" = "STOCK" ]; then
+              echo "::warning::$APP_NAME: nothing in the patch bundle applies to any obtainable release; no APK is published"
+              exit 0
+            fi
+          fi
           echo "::error::build for $APP_NAME exited $code"
           exit "$code"
 
@@ -382,8 +401,8 @@ jobs:
               status=$(python -c "import json,sys;print(json.load(open(sys.argv[1])).get('status',''))" "$outcome")
             fi
             echo "outcome status: ${status:-none}"
-            if [ "$status" = "SKIP" ]; then
-              echo "::notice::no APK for ${{ matrix.app }} and none was expected: skipped"
+            if [ "$status" = "SKIP" ] || [ "$status" = "STOCK" ]; then
+              echo "::notice::no APK for ${{ matrix.app }} and none was expected: ${status,,}"
               exit 0
             fi
             echo "::error::no verifiable APK produced for ${{ matrix.app }}"

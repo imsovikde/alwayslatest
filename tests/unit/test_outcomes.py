@@ -48,6 +48,31 @@ def test_a_successful_forced_build_is_recorded_as_built() -> None:
     assert row["behind"] == "0"
 
 
+def test_a_stock_build_is_recorded_as_failed_with_its_reason() -> None:
+    """A run that applied only the injected patch is not a build.
+
+    On 2026-12-14 truecaller's row said BUILD while the APK carried one patch,
+    the engine's "Change installer source". The release must not claim a build
+    it does not hold, and the reason has to survive into freshness.json.
+    """
+    payload = apply_outcomes(
+        _payload(),
+        [
+            {
+                "app": "youtube",
+                "status": "STOCK",
+                "mode": "native",
+                "reason": "the patch bundle has no patch that applies to this release",
+            }
+        ],
+    )
+    row = next(r for r in payload["apps"] if r["app"] == "youtube")
+    assert row["status"] == STATUS_FAILED
+    assert row["built_version"] is None
+    assert any("no patch that applies" in note for note in row["notes"])
+
+
+
 def test_a_forced_build_that_fell_back_publishes_the_gap_not_the_plan() -> None:
     payload = apply_outcomes(
         _payload(),
@@ -168,6 +193,39 @@ def test_a_build_whose_asset_arrived_keeps_its_version() -> None:
     row = next(r for r in payload["apps"] if r["app"] == "spotify")
     assert row["status"] == STATUS_BUILD
     assert row["built_version"] == "9.2.8.2987"
+
+
+def test_a_built_row_names_the_asset_and_its_hash() -> None:
+    """The audit has to be checkable without guessing which file it means."""
+    payload = apply_outcomes(
+        _payload(),
+        [{"app": "spotify", "status": "BUILT", "version": "9.2.8.2987"}],
+        assets=[
+            {
+                "app": "spotify",
+                "name": "spotify-arm64-v8a-spicetify-v9.2.8.2987.apk",
+                "sha256": "a" * 64,
+                "size_bytes": 12345,
+            }
+        ],
+    )
+    row = next(r for r in payload["apps"] if r["app"] == "spotify")
+    assert row["asset"] == "spotify-arm64-v8a-spicetify-v9.2.8.2987.apk"
+    assert row["sha256"] == "a" * 64
+    assert row["size_bytes"] == 12345
+
+
+def test_a_demoted_row_keeps_no_asset_identity() -> None:
+    """A version that never arrived must not leave a filename behind."""
+    payload = apply_outcomes(
+        _payload(),
+        [{"app": "spotify", "status": "BUILT", "version": "9.2.8.2987"}],
+        assets=[{"app": "youtube", "name": "youtube-universal-morphe-v21.35.448.apk"}],
+    )
+    row = next(r for r in payload["apps"] if r["app"] == "spotify")
+    assert row["status"] == STATUS_FAILED
+    assert row["asset"] is None
+    assert row["sha256"] is None
 
 
 def test_without_an_asset_list_nothing_is_demoted() -> None:
