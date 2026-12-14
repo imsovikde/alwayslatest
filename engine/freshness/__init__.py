@@ -1,4 +1,4 @@
-﻿"""Freshness: what exists, what can be patched, what we shipped."""
+"""Freshness: what exists, what can be patched, what we shipped."""
 
 from .availability import probe_mirrors
 from .decide import decide
@@ -19,7 +19,7 @@ from .model import (
     PublicProbe,
     SourceProbe,
 )
-from .patch_ceiling import find_cli, find_java, resolve_ceiling
+from .patch_ceiling import CeilingCache, find_cli, find_java, resolve_ceiling
 from .public_version import resolve_public, resolve_apkpure, resolve_aptoide, resolve_playstore
 from .report import SCHEMA, load_json, previous_versions, render_table, to_json, write_json
 
@@ -35,6 +35,7 @@ __all__ = [
     "STATUS_UP_TO_DATE",
     "Bundle",
     "Ceiling",
+    "CeilingCache",
     "Decision",
     "FreshnessRecord",
     "PublicProbe",

@@ -26,6 +26,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+from dataclasses import dataclass
 from pathlib import Path
 
 from . import version as v
@@ -33,10 +34,12 @@ from .model import Bundle, Ceiling
 
 __all__ = [
     "DEFAULT_BUNDLE_REPO",
+    "CeilingCache",
     "list_releases",
     "download_bundle",
     "run_list_versions",
     "run_list_patches",
+    "parse_bundle_patches",
     "ceiling_from_outputs",
     "resolve_ceiling",
     "find_cli",
@@ -63,6 +66,52 @@ _VERSION_LINE = re.compile(rf"^\s*{_VERSION_CORE}{_VERSION_SUFFIX}(?=\s|$|\(|\[)
 #: indented line. Matching the whole line stops a version quoted inside a
 #: description ("works with Reddit 2026.40.0 and newer") from counting.
 _VERSION_ONLY = re.compile(rf"^\s+{_VERSION_CORE}{_VERSION_SUFFIX}\s*$")
+_PACKAGE_NAME_RE = re.compile(r"^\s*Package name:\s*(\S+)\s*$")
+_COMPAT_VERSIONS_RE = re.compile(r"^\s*Compatible versions:\s*$")
+
+
+@dataclass(frozen=True)
+class _BundleIndex:
+    """Parsed output of an unfiltered ``list-patches --with-packages --with-versions`` run."""
+
+    versions_by_package: dict[str, tuple[str, ...]]
+    raw_excerpt: str
+    error: str | None = None
+
+
+class CeilingCache:
+    """Run-scoped in-memory cache for :func:`resolve_ceiling`.
+
+    Shared across apps within a single ``engine freshness`` invocation and never
+    persisted across runs, so release listings, bundle digests, and parsed
+    patch indices stay fresh while avoiding redundant network, disk, and JVM work.
+    """
+
+    def __init__(self, *, java: str | None = None, java_resolved: bool = False) -> None:
+        self._java: str | None = java
+        self._java_resolved: bool = java_resolved or (java is not None)
+        self.releases: dict[str, list[dict]] = {}
+        self.release_errors: dict[str, str] = {}
+        self.sha256: dict[tuple[str, int, int], str] = {}
+        self.bundle_indexes: dict[str, _BundleIndex] = {}
+
+    @property
+    def has_java(self) -> bool:
+        return self._java_resolved
+
+    @property
+    def java(self) -> str | None:
+        return self._java
+
+    def set_java(self, java: str | None) -> None:
+        self._java = java
+        self._java_resolved = True
+
+    def get_sha256(self, path: Path, size: int, mtime_ns: int) -> str | None:
+        return self.sha256.get((str(path), size, mtime_ns))
+
+    def set_sha256(self, path: Path, size: int, mtime_ns: int, digest: str) -> None:
+        self.sha256[(str(path), size, mtime_ns)] = digest
 
 #: What the patcher prints when it opened a bundle and found nothing for the
 #: package. Distinct from a failure: the bundle is readable, the app is simply
@@ -256,7 +305,7 @@ def run_list_patches(
     java: str,
     cli: Path,
     bundle: Path | str,
-    package: str,
+    package: str | None = None,
     timeout: int = 300,
     prerelease: bool = False,
 ) -> tuple[str, int]:
@@ -267,15 +316,52 @@ def run_list_patches(
         "list-patches",
         "--with-packages",
         "--with-versions",
-        "-f",
-        package,
-        "--patches",
-        str(bundle),
     ]
+    if package is not None:
+        command.extend(["-f", package])
+    command.extend(["--patches", str(bundle)])
     if prerelease:
         command.append("--prerelease")
     result = subprocess.run(command, capture_output=True, text=True, timeout=timeout, errors="replace")
     return (result.stdout or "") + (result.stderr or ""), result.returncode
+
+
+def parse_bundle_patches(output: str) -> dict[str, tuple[str, ...]]:
+    """Parse unfiltered ``list-patches --with-packages --with-versions`` output.
+
+    Returns a mapping of ``package_name -> newest-first versions tuple``.
+    """
+    by_package: dict[str, set[str]] = {}
+    current_package: str | None = None
+    in_versions = False
+
+    for line in output.splitlines():
+        pkg_match = _PACKAGE_NAME_RE.match(line)
+        if pkg_match:
+            current_package = pkg_match.group(1)
+            in_versions = False
+            continue
+        if _COMPAT_VERSIONS_RE.match(line):
+            in_versions = current_package is not None
+            continue
+        if not line.strip():
+            in_versions = False
+            continue
+        if not line[0].isspace():
+            current_package = None
+            in_versions = False
+            continue
+        if in_versions and current_package is not None:
+            ver_match = _VERSION_ONLY.match(line)
+            if ver_match:
+                by_package.setdefault(current_package, set()).add(ver_match.group(1))
+            elif ":" in line:
+                in_versions = False
+
+    return {
+        pkg: tuple(sorted(versions, key=v.parse, reverse=True))
+        for pkg, versions in by_package.items()
+    }
 
 
 def ceiling_from_outputs(list_versions_output: str, list_patches_output: str = "") -> tuple[str, ...]:
@@ -339,19 +425,35 @@ def _resolve_url_ceiling(
     errors: list[str] = []
     for channel in channels:
         prerelease = channel == "dev"
+        patches_output = ""
+        versions_output = ""
+        patches_exc: subprocess.SubprocessError | None = None
+        patches_rc = -1
         try:
-            versions_output, _ = run_list_versions(
-                java, cli, ref, package, timeout=timeout, prerelease=prerelease
-            )
-            patches_output, _ = run_list_patches(
+            patches_output, patches_rc = run_list_patches(
                 java, cli, ref, package, timeout=timeout, prerelease=prerelease
             )
         except subprocess.SubprocessError as exc:
-            errors.append(f"{channel}: CLI failed: {exc}")
-            continue
-        merged = ceiling_from_outputs(versions_output, patches_output)
+            patches_exc = exc
+
+        merged = ceiling_from_outputs("", patches_output) if patches_rc == 0 else ()
+        raw_excerpt = patches_output[-1500:]
+
         if not merged:
-            if _bundle_has_no_patches(versions_output) or _bundle_has_no_patches(patches_output):
+            try:
+                versions_output, _ = run_list_versions(
+                    java, cli, ref, package, timeout=timeout, prerelease=prerelease
+                )
+            except subprocess.SubprocessError as exc:
+                errors.append(f"{channel}: CLI failed: {exc}")
+                continue
+            merged = ceiling_from_outputs(versions_output, patches_output)
+            raw_excerpt = versions_output[-1500:]
+
+        if not merged:
+            if patches_exc is not None and not versions_output:
+                errors.append(f"{channel}: CLI failed: {patches_exc}")
+            elif _bundle_has_no_patches(versions_output) or _bundle_has_no_patches(patches_output):
                 # The CLI opened the bundle and looked for this package. Saying
                 # "CLI returned no versions" blames the reader for a bundle that
                 # does not contain the app at all.
@@ -367,8 +469,10 @@ def _resolve_url_ceiling(
             sha256="",
             path=ref,
         )
-        ceiling = Ceiling(bundle=bundle, versions=merged, raw_excerpt=versions_output[-1500:])
+        ceiling = Ceiling(bundle=bundle, versions=merged, raw_excerpt=raw_excerpt)
         if best is None or v.gt(ceiling.max_version, best.max_version):
+            best = ceiling
+        elif v.eq(ceiling.max_version, best.max_version) and ceiling.bundle.channel == "stable":
             best = ceiling
 
     if best is None:
@@ -382,6 +486,39 @@ def _resolve_url_ceiling(
     return best
 
 
+def _index_bundle(
+    java: str,
+    cli: Path,
+    path: Path,
+    sha: str,
+    cache: CeilingCache | None,
+) -> _BundleIndex:
+    if cache is not None and sha in cache.bundle_indexes:
+        return cache.bundle_indexes[sha]
+    try:
+        patches_output, returncode = run_list_patches(java, cli, path)
+        if returncode != 0:
+            index = _BundleIndex(
+                versions_by_package={},
+                raw_excerpt=patches_output[-1500:],
+                error=f"list-patches exited with code {returncode}",
+            )
+        else:
+            index = _BundleIndex(
+                versions_by_package=parse_bundle_patches(patches_output),
+                raw_excerpt=patches_output[-1500:],
+            )
+    except subprocess.SubprocessError as exc:
+        index = _BundleIndex(
+            versions_by_package={},
+            raw_excerpt="",
+            error=f"CLI failed: {exc}",
+        )
+    if cache is not None:
+        cache.bundle_indexes[sha] = index
+    return index
+
+
 def resolve_ceiling(
     package: str,
     *,
@@ -390,6 +527,7 @@ def resolve_ceiling(
     java: str | None = None,
     channels: tuple[str, ...] = ("dev", "stable"),
     cache_dir: Path | None = None,
+    cache: CeilingCache | None = None,
 ) -> Ceiling:
     """Read every requested channel and return the highest ceiling found.
 
@@ -397,25 +535,41 @@ def resolve_ceiling(
     higher ceiling wins; ties go to the stable channel because a stable bundle
     is the one a reader can reproduce.
     """
-    java = java or find_java()
+    if java is None:
+        if cache is not None and cache.has_java:
+            java = cache.java
+        else:
+            java = find_java()
+            if cache is not None:
+                cache.set_java(java)
     if java is None:
         return Ceiling(bundle=None, error="no Java 21+ runtime found")
     if cli is None or not Path(cli).exists():
         return Ceiling(bundle=None, error="morphe-cli jar not found")
 
+    cli_path = Path(cli)
     cache_dir = cache_dir or Path(tempfile.gettempdir()) / "alwayslatest" / "bundles"
     cache_dir.mkdir(parents=True, exist_ok=True)
 
     ref = _repo_ref(repo)
     if ref is not None:
         return _resolve_url_ceiling(
-            package, ref=ref, repo=repo, java=java, cli=Path(cli), channels=channels
+            package, ref=ref, repo=repo, java=java, cli=cli_path, channels=channels
         )
 
-    try:
-        releases = list_releases(repo)
-    except Exception as exc:  # network or auth failure
-        return Ceiling(bundle=None, error=f"bundle source {repo} unreadable: {exc}")
+    if cache is not None and repo in cache.release_errors:
+        return Ceiling(bundle=None, error=f"bundle source {repo} unreadable: {cache.release_errors[repo]}")
+    if cache is not None and repo in cache.releases:
+        releases = cache.releases[repo]
+    else:
+        try:
+            releases = list_releases(repo)
+        except Exception as exc:  # network or auth failure
+            if cache is not None:
+                cache.release_errors[repo] = str(exc)
+            return Ceiling(bundle=None, error=f"bundle source {repo} unreadable: {exc}")
+        if cache is not None:
+            cache.releases[repo] = releases
 
     wanted: list[dict] = []
     for channel in channels:
@@ -445,10 +599,18 @@ def resolve_ceiling(
             continue
         path = cache_dir / asset["name"]
         try:
-            if not path.exists() or path.stat().st_size != asset.get("size", -1):
+            stat = path.stat() if path.exists() else None
+            if stat is None or stat.st_size != asset.get("size", -1):
                 path, sha = download_bundle(asset["browser_download_url"], path)
+                if cache is not None and path.exists():
+                    stat = path.stat()
+                    cache.set_sha256(path, stat.st_size, stat.st_mtime_ns, sha)
             else:
-                sha = hashlib.sha256(path.read_bytes()).hexdigest()
+                sha = cache.get_sha256(path, stat.st_size, stat.st_mtime_ns) if cache is not None else None
+                if sha is None:
+                    sha = hashlib.sha256(path.read_bytes()).hexdigest()
+                    if cache is not None:
+                        cache.set_sha256(path, stat.st_size, stat.st_mtime_ns, sha)
         except Exception as exc:
             errors.append(f"{tag}: download failed: {exc}")
             continue
@@ -462,14 +624,19 @@ def resolve_ceiling(
             path=str(path),
         )
 
-        try:
-            versions_output, _ = run_list_versions(java, Path(cli), path, package)
-            patches_output, _ = run_list_patches(java, Path(cli), path, package)
-        except subprocess.SubprocessError as exc:
-            errors.append(f"{tag}: CLI failed: {exc}")
-            continue
+        bundle_index = _index_bundle(java, cli_path, path, sha, cache)
+        merged = bundle_index.versions_by_package.get(package, ())
+        raw_excerpt = bundle_index.raw_excerpt
 
-        merged = ceiling_from_outputs(versions_output, patches_output)
+        if not merged:
+            try:
+                versions_output, _ = run_list_versions(java, cli_path, path, package)
+            except subprocess.SubprocessError as exc:
+                errors.append(f"{tag}: CLI failed: {exc}")
+                continue
+            merged = ceiling_from_outputs(versions_output)
+            raw_excerpt = versions_output[-1500:]
+
         if not merged:
             errors.append(f"{tag}: CLI returned no versions")
             continue
@@ -477,7 +644,7 @@ def resolve_ceiling(
         ceiling = Ceiling(
             bundle=bundle,
             versions=merged,
-            raw_excerpt=versions_output[-1500:],
+            raw_excerpt=raw_excerpt,
         )
         if best is None or v.gt(ceiling.max_version, best.max_version):
             best = ceiling

@@ -30,6 +30,7 @@ from .freshness import (
     STATUS_REGRESSION,
     STATUS_SKIP,
     STATUS_UP_TO_DATE,
+    CeilingCache,
     decide,
     find_cli,
     find_java,
@@ -122,6 +123,9 @@ def cmd_freshness(args: argparse.Namespace) -> int:
     # release page claim "always latest" for a tenth of the apps it shipped.
     apps = args.apps or list(catalog)
     previous = _previous_map(Path(args.previous) if args.previous else DEFAULT_FRESHNESS)
+    cli = _cli_path(args.cli)
+    java = find_java()
+    ceiling_cache = CeilingCache(java=java, java_resolved=True)
 
     records: list[FreshnessRecord] = []
     for app in apps:
@@ -144,9 +148,10 @@ def cmd_freshness(args: argparse.Namespace) -> int:
         ceiling = resolve_ceiling(
             entry.package,
             repo=entry.bundle_repo or DEFAULT_BUNDLE_REPO,
-            cli=_cli_path(args.cli),
-            java=find_java(),
+            cli=cli,
+            java=java,
             channels=tuple(args.channels.split(",")),
+            cache=ceiling_cache,
         )
 
         decision = decide(
