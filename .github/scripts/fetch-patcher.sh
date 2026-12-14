@@ -27,7 +27,11 @@ mkdir -p tools
 rm -f tools/*.jar
 
 download_pinned() {
-  gh release download --repo "$REPO" --tag "$TAG" --pattern "$1" --dir tools --clobber
+  # The tag is a positional argument. `gh release download` has no --tag flag;
+  # the first version of this function used one and every download failed into
+  # the newest-release fallback, which is why run 49212233905 logged
+  # "(newest release)" for a pin that was supposed to be v2.7.0.
+  gh release download "$TAG" --repo "$REPO" --pattern "$1" --dir tools --clobber
 }
 
 download_latest() {
