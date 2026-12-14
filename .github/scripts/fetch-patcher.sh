@@ -21,7 +21,7 @@ set -euo pipefail
 
 REPO="MorpheApp/morphe-cli"
 DEST="tools/morphe-cli.jar"
-TAG="${MORPHE_CLI_TAG:-v2.7.0}"
+TAG="${1:-${MORPHE_CLI_TAG:-v2.7.0}}"
 
 mkdir -p tools
 rm -f tools/*.jar

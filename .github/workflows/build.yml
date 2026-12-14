@@ -56,10 +56,36 @@ jobs:
           distribution: temurin
           java-version: '21'
 
-      - name: Fetch the patcher
+      - name: Resolve latest morphe-cli release tag
+        id: morphe-cli-release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: bash .github/scripts/fetch-patcher.sh
+        run: |
+          TAG=$(gh release view --repo MorpheApp/morphe-cli --json tagName --jq '.tagName')
+          if [ -z "$TAG" ]; then
+            echo "::error::Failed to resolve latest MorpheApp/morphe-cli release tag"
+            exit 1
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "morphe-cli tag: $TAG"
+
+      - name: Cache morphe-cli
+        id: morphe-cli-cache
+        uses: actions/cache@v4
+        with:
+          path: tools/morphe-cli.jar
+          key: morphe-cli-${{ steps.morphe-cli-release.outputs.tag }}
+
+      - name: Fetch the patcher
+        if: steps.morphe-cli-cache.outputs.cache-hit != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bash .github/scripts/fetch-patcher.sh "${{ steps.morphe-cli-release.outputs.tag }}"
+
+      - name: Log morphe-cli checksum
+        run: |
+          test -f tools/morphe-cli.jar
+          sha256sum tools/morphe-cli.jar
 
       - name: Take the release's own audit as the previous state
         env:
@@ -156,6 +182,13 @@ jobs:
             build_matrix.json
           retention-days: 7
 
+      - uses: actions/upload-artifact@v4
+        with:
+          name: morphe-cli
+          path: tools/morphe-cli.jar
+          if-no-files-found: error
+          retention-days: 1
+
   build:
     name: build ${{ matrix.app }}
     needs: resolve
@@ -174,16 +207,24 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
+          cache: 'pip'
+          cache-dependency-path: requirements.txt
 
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '21'
 
-      - name: Fetch the patcher
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: bash .github/scripts/fetch-patcher.sh
+      - name: Download morphe-cli artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: morphe-cli
+          path: tools
+
+      - name: Verify morphe-cli artifact
+        run: |
+          test -f tools/morphe-cli.jar
+          sha256sum tools/morphe-cli.jar
 
       - name: Restore signing key
         if: env.SIGNING_KEYSTORE_B64 != ''
@@ -404,6 +445,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
+          cache: 'pip'
+          cache-dependency-path: requirements.txt
 
       - uses: actions/download-artifact@v4
         with:
