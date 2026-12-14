@@ -17,32 +17,77 @@ from src import (
     playstore,
 )
 
+def _resolve_download_path(name: str, *, from_response: bool) -> Path:
+    """Validate and enforce containment for a download destination path."""
+    if not name or not isinstance(name, str) or not name.strip() or "\x00" in name:
+        raise ValueError(f"Unsafe download filename: {name!r}")
+
+    candidate = Path(name)
+
+    if from_response:
+        if (
+            name in {".", ".."}
+            or "/" in name
+            or "\\" in name
+            or candidate.is_absolute()
+        ):
+            raise ValueError(f"Unsafe extracted download filename: {name!r}")
+        base_dir = Path.cwd().resolve()
+        resolved_target = (base_dir / candidate).resolve()
+    elif candidate.is_absolute():
+        if ".." in candidate.parts:
+            raise ValueError(f"Traversal segments are not allowed in download path: {name!r}")
+        base_dir = candidate.parent.resolve()
+        resolved_target = candidate.resolve()
+    else:
+        base_dir = Path.cwd().resolve()
+        resolved_target = (base_dir / candidate).resolve()
+
+    try:
+        resolved_target.relative_to(base_dir)
+    except ValueError as exc:
+        raise ValueError(
+            f"Download path {resolved_target} escapes base directory {base_dir}"
+        ) from exc
+
+    if resolved_target == base_dir:
+        raise ValueError(f"Download path resolves to base directory: {base_dir}")
+
+    return candidate
+
+
 def download_resource(url: str, name: str = None) -> Path:
     headers = {}
     if "apkmirror.com" in url:
         headers["Referer"] = "https://www.apkmirror.com/"
     res = session.get(url, headers=headers, stream=True)
-    res.raise_for_status()
-    final_url = res.url
+    try:
+        res.raise_for_status()
+        final_url = res.url
 
-    if not name:
-        name = utils.extract_filename(res, fallback_url=final_url)
+        from_response = not name
+        if from_response:
+            name = utils.extract_filename(res, fallback_url=final_url)
 
-    filepath = Path(name)
-    total_size = int(res.headers.get('content-length', 0))
-    downloaded_size = 0
+        filepath = _resolve_download_path(name, from_response=from_response)
+        total_size = int(res.headers.get('content-length', 0))
+        downloaded_size = 0
 
-    with filepath.open("wb") as file:
-        for chunk in res.iter_content(chunk_size=8192):
-            if chunk:
-                file.write(chunk)
-                downloaded_size += len(chunk)
+        with filepath.open("wb") as file:
+            for chunk in res.iter_content(chunk_size=8192):
+                if chunk:
+                    file.write(chunk)
+                    downloaded_size += len(chunk)
 
-    logging.info(
-        f"URL: {final_url} [{downloaded_size}/{total_size}] -> \"{filepath}\" [1]"
-    )
+        logging.info(
+            f"URL: {final_url} [{downloaded_size}/{total_size}] -> \"{filepath}\" [1]"
+        )
 
-    return filepath
+        return filepath
+    finally:
+        close = getattr(res, "close", None)
+        if callable(close):
+            close()
 
 def download_required(source: str) -> tuple[list[Path], str]:
     source_path = Path("sources") / f"{source}.json"

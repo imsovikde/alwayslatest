@@ -10,7 +10,7 @@ import zipfile
 from typing import Iterable, List, Optional
 from src import gh
 import subprocess
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from urllib.parse import urlparse, unquote, parse_qs, quote
 from src import session
 
@@ -579,25 +579,62 @@ def get_supported_versions(package_name: str, cli: str, patches: list[Path]) -> 
     return versions
 
 
+def _sanitize_filename(candidate: Optional[str]) -> Optional[str]:
+    """Normalize and validate a candidate filename into a single safe basename."""
+    if not candidate or not isinstance(candidate, str):
+        return None
+
+    decoded = unquote(candidate)
+    if "\x00" in decoded:
+        return None
+
+    normalized = decoded.replace("\\", "/")
+    name = PurePosixPath(normalized).name
+    name = PureWindowsPath(name).name
+    name = name.strip()
+
+    if not name or name in {".", ".."}:
+        return None
+    if "\x00" in name or "/" in name or "\\" in name:
+        return None
+    if (
+        Path(name).is_absolute()
+        or PurePosixPath(name).is_absolute()
+        or PureWindowsPath(name).is_absolute()
+    ):
+        return None
+
+    return name
+
+
+def _extract_disposition_filename(header_value: str) -> Optional[str]:
+    _, params = parse_header(header_value)
+    for key in ("filename", "filename*"):
+        raw = params.get(key)
+        if not raw:
+            continue
+        if key == "filename*" and raw.count("'") >= 2:
+            raw = raw.split("'", 2)[2]
+        safe = _sanitize_filename(raw)
+        if safe:
+            return safe
+    return None
+
+
 def extract_filename(response, fallback_url=None) -> str:
     cd = response.headers.get('content-disposition')
     if cd:
-        _, params = parse_header(cd)
-        filename = params.get('filename') or params.get('filename*')
-        if filename:
-            return unquote(filename)
+        safe = _extract_disposition_filename(cd)
+        if safe:
+            return safe
 
     parsed = urlparse(response.url)
     query_params = parse_qs(parsed.query)
     rcd = query_params.get('response-content-disposition')
     if rcd:
-        _, params = parse_header(unquote(rcd[0]))
-        filename = params.get('filename') or params.get('filename*')
-        if filename:
-            return unquote(filename)
-
-    path = urlparse(fallback_url or response.url).path
-    name = unquote(Path(path).name)
+        safe = _extract_disposition_filename(unquote(rcd[0]))
+        if safe:
+            return safe
 
     # APKPure signs download URLs with `_fn=<base64 of the real filename>`, and
     # the path itself is an opaque token. Without this the saved file is called
@@ -609,12 +646,18 @@ def extract_filename(response, fallback_url=None) -> str:
             decoded = base64.b64decode(
                 encoded[0] + "=" * (-len(encoded[0]) % 4)
             ).decode("utf-8")
-            if decoded:
-                return decoded.replace("/", "_").replace("\\", "_")
+            safe = _sanitize_filename(decoded)
+            if safe:
+                return safe
         except Exception:
             pass
 
-    return name
+    path = urlparse(fallback_url or response.url).path
+    safe = _sanitize_filename(path)
+    if safe:
+        return safe
+
+    raise ValueError("Could not determine a safe filename from response")
 
 def gh_api_request(endpoint: str) -> dict:
     """Make a GitHub API request using the 'gh' CLI or HTTP session fallback."""
