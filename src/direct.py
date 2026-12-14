@@ -37,6 +37,8 @@ import logging
 
 from src import session
 
+SUPPORTS_ARCH = False
+
 
 def _url_exists(url: str) -> bool | None:
     """HEAD-check a templated URL. True = reachable, False = 404, None = unknown (network error)."""

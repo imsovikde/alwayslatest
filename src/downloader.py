@@ -176,7 +176,7 @@ def download_platform(
         result = platform_module.get_download_link(target_version, app_name, config)
         
         # Fallback to universal if the requested arch wasn't found
-        if not result and arch and arch != "universal":
+        if not result and arch and arch != "universal" and getattr(platform_module, "SUPPORTS_ARCH", True):
             logging.info(f"Failed to find {arch} for {app_name} v{target_version} on {platform}, falling back to universal...")
             config['arch'] = "universal"
             result = platform_module.get_download_link(target_version, app_name, config)

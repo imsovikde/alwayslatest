@@ -27,6 +27,7 @@ def reset_cloudflare_block() -> None:
     """Reset the temporary Cloudflare cooldown so a new app can attempt APKMirror."""
     global _blocked_until
     _blocked_until = 0.0
+    _NOT_FOUND_CACHE.clear()
 
 # Sticky state: the profile that last cleared Cloudflare is tried first on
 # subsequent requests, and sessions persist (cookies like cf_clearance are
@@ -40,6 +41,11 @@ _good_profile: str | None = None
 # version resolution, download-link search, and the universal fallback —
 # caching cuts request volume (and CF exposure) several-fold.
 _PAGE_CACHE: dict = {}
+
+# Process-level negative cache for confirmed HTTP 404 responses when opted in
+# (e.g. constructed-URL fallback probes) so universal-arch retries do not
+# re-issue known-missing URLs. Never stores 403, 429, or 5xx responses.
+_NOT_FOUND_CACHE: dict = {}
 
 
 def _ordered_profiles() -> list:
@@ -123,11 +129,12 @@ def _is_cf_challenge(response) -> bool:
     )
 
 
-def _cf_get(url, use_cache=True, **kwargs):
+def _cf_get(url, use_cache=True, cache_not_found: bool = False, **kwargs):
     """Fetch from APKMirror with Cloudflare bypass via rotating curl_cffi impersonation.
 
     Strategy:
-      1. Serve repeated URLs from an in-memory cache (200s only).
+      1. Serve repeated URLs from an in-memory cache (200s only, plus 404s when
+         cache_not_found=True).
       2. Try the last-known-good profile first on a persistent session
          (cookies survive across requests, so CF stops seeing a new bot).
       3. On a Cloudflare challenge (403/503 + CF headers/body markers), rotate
@@ -144,6 +151,9 @@ def _cf_get(url, use_cache=True, **kwargs):
 
     if use_cache and url in _PAGE_CACHE:
         return _PAGE_CACHE[url]
+
+    if cache_not_found and url in _NOT_FOUND_CACHE:
+        return _NOT_FOUND_CACHE[url]
 
     kwargs.setdefault("timeout", 25)
     profiles = _ordered_profiles()
@@ -185,6 +195,8 @@ def _cf_get(url, use_cache=True, **kwargs):
             continue
 
         # Non-challenge response (404, 5xx, etc.) — return immediately
+        if cache_not_found and response.status_code == 404:
+            _NOT_FOUND_CACHE[url] = response
         return response
 
     # All profiles exhausted for this URL — initiate temporary cooldown
@@ -483,8 +495,11 @@ def get_download_link(version: str, app_name: str, config: dict, arch: str = Non
         release_name = config.get('release_prefix', config['name'])
         app_slugs = _app_slug_candidates(config)
         
+        cf_blocked = False
         # Loop backwards: Try full version, then strip parts
         for i in range(len(version_parts), 0, -1):
+            if cf_blocked or _blocked_until > time.time():
+                break
             current_ver_str = "-".join(version_parts[:i])
             
             # If build number exists, append it to the last version part in URL
@@ -531,10 +546,13 @@ def get_download_link(version: str, app_name: str, config: dict, arch: str = Non
             url_patterns = list(dict.fromkeys(url_patterns))
             
             for url in url_patterns:
+                if _blocked_until > time.time():
+                    cf_blocked = True
+                    break
                 logging.info(f"Checking potential release URL: {url}")
                 
                 try:
-                    response = _cf_get(url)
+                    response = _cf_get(url, cache_not_found=True)
                     if response.status_code == 200:
                         soup = BeautifulSoup(response.content, "html.parser")
                         page_text = soup.get_text()
@@ -600,12 +618,16 @@ def get_download_link(version: str, app_name: str, config: dict, arch: str = Non
                         logging.warning(f"URL {url} returned status {response.status_code}")
                         continue
                         
+                except ApkMirrorBlocked as e:
+                    logging.warning(f"APKMirror blocked during fallback probes: {e}")
+                    cf_blocked = True
+                    break
                 except Exception as e:
                     logging.warning(f"Error checking {url}: {str(e)[:50]}")
                     continue
             
-            if correct_version_page:
-                break  # Found correct page for this version part
+            if correct_version_page or cf_blocked:
+                break  # Found correct page for this version part or blocked by CF
     
     if not correct_version_page or not found_soup:
         logging.error(f"Could not find any release page matching version {version} for {app_name}")
