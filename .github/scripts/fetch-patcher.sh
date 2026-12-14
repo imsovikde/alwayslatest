@@ -1,38 +1,61 @@
 #!/usr/bin/env bash
-# Download the newest Morphe CLI and leave it at tools/morphe-cli.jar.
+# Download the Morphe CLI and leave it at tools/morphe-cli.jar.
 #
 # Resolve and each build job call this. Before it existed the two jobs each
 # ran a single `gh release download --pattern '*all.jar'`: one 502 from
 # api.github.com, or an upstream rename of that asset, and all 29 jobs died
 # before doing any work.
 #
-# The download is retried because the failure that matters is transient. The
+# The tag is pinned. This pipeline's guards parse the CLI's log lines and its
+# bundle reader depends on the current .mpp format; a surprise major release
+# would break 28 build jobs at once, unattended, with no human in the loop.
+# v2.7.0 is the release every observed run used. MORPHE_CLI_TAG overrides it.
+# If the pinned tag disappears, the script falls back to the newest release
+# instead of turning the whole catalogue red.
+#
+# Every download is retried because the failure that matters is transient. The
 # `*.jar` fallback exists because the asset name is upstream's to change; if
-# it does, the pipeline logs a warning and keeps building instead of turning
-# the whole catalogue red. The newest jar wins, so a stray older asset in the
-# same release cannot shadow the current one.
+# it does, the pipeline logs a warning and keeps building. The newest jar wins,
+# so a stray older asset in the same release cannot shadow the current one.
 set -euo pipefail
 
 REPO="MorpheApp/morphe-cli"
 DEST="tools/morphe-cli.jar"
+TAG="${MORPHE_CLI_TAG:-v2.7.0}"
 
 mkdir -p tools
 rm -f tools/*.jar
 
-download() {
+download_pinned() {
+  gh release download --repo "$REPO" --tag "$TAG" --pattern "$1" --dir tools --clobber
+}
+
+download_latest() {
   gh release download --repo "$REPO" --pattern "$1" --dir tools --clobber
 }
 
 ok=0
 for attempt in 1 2 3; do
-  if download '*all.jar'; then ok=1; break; fi
-  echo "::warning::morphe-cli download failed (attempt $attempt of 3)"
+  if download_pinned '*all.jar'; then ok=1; break; fi
+  echo "::warning::morphe-cli $TAG download failed (attempt $attempt of 3)"
   sleep $((attempt * 15))
 done
 
+# The asset can be renamed in the pinned release, or the tag can be withdrawn.
+# Either way the newest release is a better outcome than a red catalogue, and
+# the log says which release the jar came from.
+if [ "$ok" -ne 1 ]; then
+  echo "::warning::$TAG did not provide *all.jar; trying the newest release"
+  for attempt in 1 2 3; do
+    if download_latest '*all.jar'; then ok=1; TAG="newest release"; break; fi
+    echo "::warning::newest release download failed (attempt $attempt of 3)"
+    sleep $((attempt * 15))
+  done
+fi
+
 if [ "$ok" -ne 1 ]; then
   echo "::warning::no *all.jar asset; falling back to the newest *.jar in the release"
-  download '*.jar'
+  if download_latest '*.jar'; then TAG="newest release"; fi
 fi
 
 jar=$(ls -t tools/*all.jar 2>/dev/null | head -n 1 || true)
@@ -45,5 +68,5 @@ if [ -z "$jar" ]; then
 fi
 
 mv "$jar" "$DEST"
-echo "patcher: $DEST ($(stat -c %s "$DEST") bytes) from $(basename "$jar" 2>/dev/null || echo release)"
+echo "patcher: $DEST ($(stat -c %s "$DEST") bytes) from $(basename "$jar") ($TAG)"
 ls -la tools
