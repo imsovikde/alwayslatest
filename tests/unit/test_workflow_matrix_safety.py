@@ -218,6 +218,7 @@ def test_cmd_matrix_allows_valid_android_version_suffixes(
         ("target", "21.49.127\n21.49.128"),
         ("target", "21.49.127\n"),
         ("fallback", "21.35.448 && id"),
+        ("previous", "21.35.448; id"),
         ("mode", "forced;id"),
         ("arch", "arm64-v8a | cat"),
     ],
@@ -232,9 +233,10 @@ def test_cmd_matrix_rejects_shell_metacharacters(
         "status": fm.STATUS_BUILD,
         "target": "21.49.127",
         "fallback_version": "21.35.448",
+        "previous_version": "21.35.448",
         "mode": fm.MODE_FORCED,
     }
-    row_key = "fallback_version" if field == "fallback" else field
+    row_key = {"fallback": "fallback_version", "previous": "previous_version"}.get(field, field)
     row[row_key] = bad_value
 
     source = tmp_path / "freshness.json"

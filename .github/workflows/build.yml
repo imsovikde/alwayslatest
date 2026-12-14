@@ -201,6 +201,11 @@ jobs:
           FALLBACK: ${{ matrix.fallback }}
           MODE: ${{ matrix.mode }}
           ALWAYSLATEST_OUTCOME: outcomes/outcome-${{ matrix.app }}.json
+          # The published version is the floor. src refuses a download below
+          # it, so a fallback that mirror lag pushed backwards cannot replace a
+          # newer build with an older one. Run 49207986769 did exactly that to
+          # pocketcasts (8.26.3 -> 8.16) because this was unset.
+          ALWAYSLATEST_PREVIOUS_VERSION: ${{ matrix.previous }}
           KEYSTORE_PATH: release.jks
           KEYSTORE_PASS: ${{ secrets.SIGNING_STORE_PASS }}
           KEY_PASS: ${{ secrets.SIGNING_KEY_PASS }}

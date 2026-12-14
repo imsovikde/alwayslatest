@@ -351,8 +351,8 @@ def cmd_apply_outcomes(args: argparse.Namespace) -> int:
 
 
 _MATRIX_FIELD_RE = re.compile(r"\A[A-Za-z0-9._+-]+\Z")
-_MATRIX_FIELDS = ("app", "source", "package", "target", "fallback", "mode", "arch")
-_MATRIX_OPTIONAL_FIELDS = frozenset({"package", "fallback"})
+_MATRIX_FIELDS = ("app", "source", "package", "target", "fallback", "previous", "mode", "arch")
+_MATRIX_OPTIONAL_FIELDS = frozenset({"package", "fallback", "previous"})
 
 
 def _validate_matrix_entry(item: dict[str, object]) -> list[str]:
@@ -386,6 +386,13 @@ def cmd_matrix(args: argparse.Namespace) -> int:
             "package": row.get("package"),
             "target": row.get("target") or row.get("built_version"),
             "fallback": row.get("fallback_version"),
+            # The build job must know what the release already holds. The
+            # monotonic guard lives in src, and without this value it can
+            # only compare against an empty string: run 49207986769 fell
+            # back from pocketcasts 8.26.3 (published) to 8.16 and
+            # replaced it, because the workflow never passed the floor.
+            # built_version first for an audit written after a build.
+            "previous": row.get("built_version") or row.get("previous_version"),
             "mode": row.get("mode") or "native",
             "arch": row.get("arch") or "universal",
         }
