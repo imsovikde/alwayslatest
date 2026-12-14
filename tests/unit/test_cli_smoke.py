@@ -133,6 +133,7 @@ def test_matrix_and_notes_run_off_the_same_payload(monkeypatch, tmp_path) -> Non
                 public={"version": "21.49.127"},
                 ceiling={"max_version": "21.35.448"},
                 target="21.49.127",
+                previous_version="21.35.448",
                 mode=fm.MODE_FORCED,
                 fallback_version="21.35.448",
             )
@@ -148,6 +149,7 @@ def test_matrix_and_notes_run_off_the_same_payload(monkeypatch, tmp_path) -> Non
     assert include[0]["app"] == "youtube"
     assert include[0]["target"] == "21.49.127"
     assert include[0]["fallback"] == "21.35.448"
+    assert include[0]["previous"] == "21.35.448"
     assert include[0]["mode"] == "forced"
 
     notes = tmp_path / "notes.md"
