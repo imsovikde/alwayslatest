@@ -154,7 +154,7 @@ export function LogsPage() {
             placeholder="Search by app, source, or version…"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            className="w-full h-10 pl-9 pr-9 bg-background border border-border rounded-lg text-sm placeholder:text-muted-foreground focus:outline-none focus:border-foreground transition-colors"
+            className="w-full h-10 pl-9 pr-9 bg-background border border-input rounded-lg text-sm placeholder:text-muted-foreground focus:outline-none focus:border-foreground transition-colors"
           />
           {searchQuery && (
             <button
@@ -166,7 +166,7 @@ export function LogsPage() {
             </button>
           )}
         </div>
-        <div className="flex gap-1 p-1 rounded-lg border border-border bg-card self-start">
+        <div className="flex gap-1 p-1 rounded-lg border border-input bg-card self-start">
           {['all', 'success', 'failed'].map(s => (
             <button
               key={s}

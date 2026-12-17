@@ -158,7 +158,7 @@ export function AppCard({ appName, appEntries, isRecentlyUpdated, manifestUpdate
                       title="Add to Obtainium (1-click auto-updater)"
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="h-10 sm:h-9 px-2.5 sm:px-3 flex items-center gap-1.5 bg-background text-foreground border border-border rounded-xl text-[12px] font-semibold hover:bg-muted active:scale-[0.98] transition-all shrink-0 shadow-xs"
+                      className="h-10 sm:h-9 px-2.5 sm:px-3 flex items-center gap-1.5 bg-background text-foreground border border-input rounded-xl text-[12px] font-semibold hover:bg-muted active:scale-[0.98] transition-all shrink-0 shadow-xs"
                     >
                       <Smartphone size={13} className="shrink-0" />
                       <span className="hidden sm:inline">Obtainium</span>
@@ -169,7 +169,7 @@ export function AppCard({ appName, appEntries, isRecentlyUpdated, manifestUpdate
                     type="button"
                     onClick={() => copyApkUrl(apkUrl)}
                     title="Copy direct APK link"
-                    className="h-10 sm:h-9 w-9 flex items-center justify-center bg-background text-muted-foreground hover:text-foreground border border-border rounded-xl hover:bg-muted active:scale-[0.98] transition-all shrink-0"
+                    className="h-10 sm:h-9 w-9 flex items-center justify-center bg-background text-muted-foreground hover:text-foreground border border-input rounded-xl hover:bg-muted active:scale-[0.98] transition-all shrink-0"
                     aria-label="Copy direct download link"
                   >
                     {copiedLink ? <Check size={13} className="text-foreground" /> : <Copy size={13} />}
