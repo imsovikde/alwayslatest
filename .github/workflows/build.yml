@@ -1,4 +1,5 @@
 name: build
+run-name: build${{ github.event.inputs.dry_run == 'true' && ' [dry-run]' || '' }}${{ github.event.inputs.apps != '' && ' [partial]' || '' }}
 
 # Every 24 hours. The upstream ran every 48 hours while its README advertised a
 # daily build; this schedule and the README now describe the same thing.
@@ -507,7 +508,21 @@ jobs:
         run: |
           while read -r f; do
             [ -f "$f" ] || continue
-            gh release upload latest "$f" --clobber
+            ok=0
+            for attempt in 1 2 3; do
+              if gh release upload latest "$f" --clobber; then
+                ok=1
+                break
+              fi
+              echo "::warning::upload of $f failed (attempt $attempt of 3)"
+              if [ "$attempt" -lt 3 ]; then
+                sleep $((attempt * 10))
+              fi
+            done
+            if [ "$ok" -ne 1 ]; then
+              echo "::error::upload of $f failed after 3 attempts"
+              exit 1
+            fi
           done < assets.txt
 
       - name: Prune superseded assets
