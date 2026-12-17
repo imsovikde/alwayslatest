@@ -154,7 +154,7 @@ export function LogsPage() {
             placeholder="Search by app, source, or version…"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            className="w-full h-10 pl-9 pr-9 bg-background border border-border rounded-lg text-sm placeholder:text-muted-foreground focus:outline-none focus:border-foreground transition-colors"
+            className="w-full h-10 pl-9 pr-9 bg-background border border-border rounded-lg text-sm placeholder:text-muted-foreground focus:border-foreground transition-colors"
           />
           {searchQuery && (
             <button
@@ -204,7 +204,7 @@ export function LogsPage() {
                 <button
                   onClick={() => toggle(r._idx)}
                   aria-expanded={isOpen}
-                  className="w-full p-4 flex items-center gap-3 text-left hover:bg-muted/50 transition-colors"
+                  className="w-full p-4 flex items-center gap-3 text-left hover:bg-muted/50 transition-colors focus-visible:outline-offset-[-2px]"
                 >
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-2 flex-wrap">

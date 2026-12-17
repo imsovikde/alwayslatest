@@ -115,10 +115,10 @@ function Field({ label, hint, error, children }) {
 }
 
 const inputClass =
-  'w-full h-10 px-3 bg-background border border-border rounded-lg text-sm placeholder:text-muted-foreground focus:outline-none focus:border-foreground transition-colors';
+  'w-full h-10 px-3 bg-background border border-border rounded-lg text-sm placeholder:text-muted-foreground focus:border-foreground transition-colors';
 
 const selectClass =
-  'w-full appearance-none h-10 pl-3 pr-8 bg-background border border-border rounded-lg text-[13px] font-medium focus:outline-none focus:border-foreground cursor-pointer transition-colors';
+  'w-full appearance-none h-10 pl-3 pr-8 bg-background border border-border rounded-lg text-[13px] font-medium focus:border-foreground cursor-pointer transition-colors';
 
 const primaryButton =
   'h-10 px-4 inline-flex items-center justify-center gap-2 bg-foreground text-background rounded-lg text-[13px] font-semibold hover:opacity-85 transition-opacity disabled:opacity-40 disabled:cursor-not-allowed';
@@ -916,7 +916,7 @@ export function RequestPage({ onOpenStore }) {
                   href={issue.html_url}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="flex items-center justify-between gap-3 px-4 py-3 hover:bg-muted transition-colors"
+                  className="flex items-center justify-between gap-3 px-4 py-3 hover:bg-muted transition-colors focus-visible:outline-offset-[-2px]"
                 >
                   <div className="min-w-0">
                     <p className="text-[13px] font-semibold truncate">{issueDisplayName(issue)}</p>
