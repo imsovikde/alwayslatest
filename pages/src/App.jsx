@@ -6,6 +6,7 @@ import { StorePage } from './pages/StorePage';
 import { LogsPage } from './pages/LogsPage';
 import { InfoPage } from './pages/InfoPage';
 import { RequestPage } from './pages/RequestPage';
+import { getPageTitle } from './utils/tabs';
 
 function App() {
   const [activeTab, setActiveTab] = useState('store');
@@ -25,6 +26,10 @@ function App() {
       /* storage unavailable */
     }
   }, [theme]);
+
+  useEffect(() => {
+    document.title = getPageTitle(activeTab);
+  }, [activeTab]);
 
   const toggleTheme = () => setTheme((t) => (t === 'dark' ? 'light' : 'dark'));
 

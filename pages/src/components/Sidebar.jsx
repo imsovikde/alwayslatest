@@ -1,14 +1,15 @@
 import React from 'react';
 import { LayoutGrid, ScrollText, Info, PackagePlus, Sun, Moon, GitBranch } from 'lucide-react';
+import { TABS } from '../utils/tabs';
+
+const TAB_ICONS = {
+  store: LayoutGrid,
+  request: PackagePlus,
+  logs: ScrollText,
+  info: Info,
+};
 
 export function Sidebar({ activeTab, setActiveTab, theme, toggleTheme }) {
-  const tabs = [
-    { id: 'store', label: 'Store', icon: LayoutGrid },
-    { id: 'request', label: 'Request build', icon: PackagePlus },
-    { id: 'logs', label: 'Build Logs', icon: ScrollText },
-    { id: 'info', label: 'Info', icon: Info },
-  ];
-
   return (
     <aside className="hidden md:flex w-60 h-full flex-col bg-sidebar border-r border-border shrink-0">
       {/* Brand */}
@@ -23,8 +24,8 @@ export function Sidebar({ activeTab, setActiveTab, theme, toggleTheme }) {
         <p className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider px-3 pb-1">
           Menu
         </p>
-        {tabs.map((tab) => {
-          const Icon = tab.icon;
+        {TABS.map((tab) => {
+          const Icon = TAB_ICONS[tab.id];
           const isActive = activeTab === tab.id;
           return (
             <button
