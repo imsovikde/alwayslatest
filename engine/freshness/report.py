@@ -12,6 +12,7 @@ import json
 from pathlib import Path
 from typing import Iterable
 
+from ..publish.assets import asset_identity
 from .model import ALL_STATUSES, FreshnessRecord
 
 __all__ = [
@@ -73,20 +74,40 @@ def load_json(path: str | Path) -> dict | None:
         return None
 
 
-def previous_versions(payload: dict | None) -> dict[str, str]:
+def previous_versions(
+    payload: dict | None,
+    *,
+    live_assets: Iterable[str] | None = None,
+) -> dict[str, str]:
     """Map ``app`` to the version the release page holds, from a previous file.
 
     ``built_version`` first. A FAILED row carries no build (it must not claim
     one), but it may still name what was published earlier, and that is the
     version a later run must not silently replace with something older.
+
+    When ``live_assets`` is provided, only apps that still have a live APK
+    filename on the release retain their floor. Sidecars and non-APK audit files
+    do not count as live APKs. When ``live_assets`` is ``None``, no filtering is
+    applied so an unavailable snapshot cannot wipe valid floors.
     """
     if not payload:
         return {}
+    live_apps: set[str] | None = None
+    if live_assets is not None:
+        live_apps = {
+            identity[0]
+            for name in live_assets
+            if (identity := asset_identity(name)) is not None
+            and not identity[0].endswith("#sidecar")
+        }
     out: dict[str, str] = {}
     for row in payload.get("apps", []):
+        app = row["app"]
+        if live_apps is not None and app.lower() not in live_apps:
+            continue
         version = row.get("built_version") or row.get("previous_version")
         if version:
-            out[row["app"]] = version
+            out[app] = version
     return out
 
 

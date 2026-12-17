@@ -72,6 +72,15 @@ jobs:
           # knows that. This replaces the committed copy with the published one.
           gh release download latest --pattern freshness.json --dir . --clobber \
             || echo "no freshness.json on the release yet; resolving from scratch"
+          # Snapshot live release assets so deleted APKs do not leave stale
+          # previous_version floors behind. If the query fails, remove any
+          # partial file so resolve omits --existing-assets rather than wiping floors.
+          if gh release view latest --json assets > existing_assets.json; then
+            echo "captured live release assets snapshot"
+          else
+            rm -f existing_assets.json
+            echo "could not query live release assets; keeping previous_version floors intact"
+          fi
           python - <<'PY'
           import json, pathlib
           path = pathlib.Path("freshness.json")
@@ -94,13 +103,17 @@ jobs:
           else
             FORCE="--force"
           fi
+          EXISTING_ASSETS=""
+          if [ -s existing_assets.json ]; then
+            EXISTING_ASSETS="--existing-assets existing_assets.json"
+          fi
           if [ -z "$APPS" ]; then
             # No list means every app in patch-config.json. The old default was
             # three apps, which is why the release page never covered the
             # catalogue the README promised.
-            python -m engine freshness $FORCE
+            python -m engine freshness $EXISTING_ASSETS $FORCE
           else
-            python -m engine freshness --apps $APPS $FORCE
+            python -m engine freshness --apps $APPS $EXISTING_ASSETS $FORCE
           fi
 
       - name: Say what will not be built, and why

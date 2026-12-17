@@ -19,10 +19,12 @@ import subprocess
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Iterable
 
 from . import __version__
 from .config import ROOT, load_catalog
 from .freshness import (
+    DEFAULT_BUNDLE_REPO,
     MODE_FORCED,
     STATUS_BUILD,
     STATUS_FAILED,
@@ -62,10 +64,41 @@ def _now() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def _previous_map(path: Path) -> dict[str, str]:
+def _load_live_asset_names(path: Path | None) -> list[str] | None:
+    """Load live release asset filenames from a ``gh release view --json assets`` snapshot.
+
+    Returns ``None`` when the snapshot is omitted, missing, or unreadable so a
+    transient GitHub API failure never wipes valid ``previous_version`` floors.
+    """
+    if path is None:
+        return None
+    raw = load_json(path)
+    if raw is None:
+        return None
+    if isinstance(raw, dict):
+        items = raw.get("assets")
+        if not isinstance(items, list):
+            return None
+    elif isinstance(raw, list):
+        items = raw
+    else:
+        return None
+
+    names: list[str] = []
+    for item in items:
+        if isinstance(item, str) and item:
+            names.append(item)
+        elif isinstance(item, dict):
+            name = item.get("name")
+            if isinstance(name, str) and name:
+                names.append(name)
+    return names
+
+
+def _previous_map(path: Path, *, live_assets: Iterable[str] | None = None) -> dict[str, str]:
     payload = load_json(path)
     if payload and payload.get("schema") == "alwayslatest/freshness@1":
-        return previous_versions(payload)
+        return previous_versions(payload, live_assets=live_assets)
     manifest = load_json(DEFAULT_MANIFEST) or {}
     out: dict[str, str] = {}
     for entry in (manifest.get("entries") or {}).values():
@@ -73,11 +106,49 @@ def _previous_map(path: Path) -> dict[str, str]:
         built = entry.get("built_version")
         if app and built:
             out[app] = built
+    if live_assets is not None:
+        from .publish.assets import asset_identity
+
+        live_apps = {
+            identity[0]
+            for name in live_assets
+            if (identity := asset_identity(name)) is not None and not identity[0].endswith("#sidecar")
+        }
+        out = {app: ver for app, ver in out.items() if app.lower() in live_apps}
     return out
+
+
+def _check_catalog(root: Path | None = None) -> tuple[list[str], list[str]]:
+    """Cross-check ``patch-config.json`` entries against app configs and ``sources/*.json``.
+
+    Returns ``(errors, orphans)`` without making network calls or mutating files.
+    """
+    base = root or ROOT
+    catalog = load_catalog(base)
+    errors: list[str] = []
+    referenced_sources: set[str] = set()
+    for entry in catalog:
+        referenced_sources.add(entry.source)
+        if not entry.package:
+            errors.append(f"{entry.app}: missing package configuration")
+        source_file = base / "sources" / f"{entry.source}.json"
+        if not source_file.exists():
+            errors.append(f"{entry.app}: missing sources/{entry.source}.json")
+        elif not entry.bundle_repo:
+            errors.append(f"{entry.app}: sources/{entry.source}.json has no resolvable bundle_repo")
+
+    orphans: list[str] = []
+    sources_dir = base / "sources"
+    if sources_dir.is_dir():
+        for path in sorted(sources_dir.glob("*.json")):
+            if path.stem not in referenced_sources:
+                orphans.append(f"sources/{path.name}")
+    return errors, orphans
 
 
 def cmd_doctor(args: argparse.Namespace) -> int:
     ok = True
+    offline = bool(getattr(args, "offline", False))
     print(f"engine        {__version__}")
     print(f"root          {ROOT}")
     print(f"python        {sys.version.split()[0]}")
@@ -88,9 +159,30 @@ def cmd_doctor(args: argparse.Namespace) -> int:
 
     cli = _cli_path(args.cli)
     print(f"morphe-cli    {cli if cli.exists() else 'MISSING'}")
+    if not cli.exists():
+        ok = False
+
+    catalog_errors, orphaned_sources = _check_catalog(ROOT)
+    if catalog_errors:
+        print(f"catalog       INVALID ({len(catalog_errors)} issue(s))")
+        for err in catalog_errors:
+            print(f"   - {err}")
+        ok = False
+    else:
+        print("catalog       OK")
+
+    for orphan in orphaned_sources:
+        print(f"warning       orphaned source file: {orphan}")
 
     packages = _packages_for(args.apps)
     for app, package in packages.items():
+        if not package:
+            print(f"public:{app:<14}MISSING_PACKAGE")
+            ok = False
+            continue
+        if offline:
+            print(f"public:{app:<14}SKIPPED (offline)  package={package}")
+            continue
         probe = resolve_public(package, timeout=args.timeout)
         status = probe.version or "UNRESOLVED"
         print(f"public:{app:<14}{status}  sources={len([s for s in probe.sources if s.ok])}/{len(probe.sources)}")
@@ -104,16 +196,14 @@ def cmd_doctor(args: argparse.Namespace) -> int:
 
 
 def _packages_for(apps: list[str] | None) -> dict[str, str]:
-    catalog = load_catalog()
+    catalog = load_catalog(ROOT)
+    by_app = {entry.app: entry for entry in catalog}
     wanted = apps or [entry.app for entry in catalog]
-    out = {}
-    for entry in catalog:
-        if entry.app in wanted and entry.package:
-            out[entry.app] = entry.package
+    out: dict[str, str] = {}
     for app in wanted:
-        if app not in out:
-            out[app] = ""  # unknown package, resolved later
-    return {k: v for k, v in out.items() if v}
+        entry = by_app.get(app)
+        out[app] = (entry.package or "") if entry is not None else ""
+    return out
 
 
 def cmd_freshness(args: argparse.Namespace) -> int:
@@ -121,7 +211,15 @@ def cmd_freshness(args: argparse.Namespace) -> int:
     # No list means the whole catalogue. The three-app default is what made the
     # release page claim "always latest" for a tenth of the apps it shipped.
     apps = args.apps or list(catalog)
-    previous = _previous_map(Path(args.previous) if args.previous else DEFAULT_FRESHNESS)
+    live_assets = (
+        _load_live_asset_names(Path(args.existing_assets))
+        if getattr(args, "existing_assets", None)
+        else None
+    )
+    previous = _previous_map(
+        Path(args.previous) if args.previous else DEFAULT_FRESHNESS,
+        live_assets=live_assets,
+    )
 
     records: list[FreshnessRecord] = []
     for app in apps:
@@ -459,12 +557,23 @@ def build_parser() -> argparse.ArgumentParser:
 
     doctor = sub.add_parser("doctor", help="check environment and source reachability")
     doctor.add_argument("--apps", nargs="*", default=None)
+    doctor.add_argument(
+        "--offline",
+        action="store_true",
+        help="skip live network probes and run local environment, catalogue, and source checks only",
+    )
     doctor.set_defaults(func=cmd_doctor)
 
     freshness = sub.add_parser("freshness", help="resolve latest vs patchable and write freshness.json")
     freshness.add_argument("--apps", nargs="*", default=None)
     freshness.add_argument("--out", default=str(DEFAULT_FRESHNESS))
     freshness.add_argument("--previous", default=None)
+    freshness.add_argument(
+        "--existing-assets",
+        default=None,
+        help="JSON snapshot of live release assets (e.g. from `gh release view latest --json assets`); "
+        "drops previous_version floors for apps whose APK was deleted from the release",
+    )
     freshness.add_argument("--force", action="store_true")
     freshness.add_argument(
         "--strict",
