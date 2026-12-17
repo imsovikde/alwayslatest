@@ -30,6 +30,7 @@ from pathlib import Path
 
 from . import version as v
 from .model import Bundle, Ceiling
+from ..publish.hygiene import sanitize_text
 
 __all__ = [
     "DEFAULT_BUNDLE_REPO",
@@ -367,17 +368,24 @@ def _resolve_url_ceiling(
             sha256="",
             path=ref,
         )
-        ceiling = Ceiling(bundle=bundle, versions=merged, raw_excerpt=versions_output[-1500:])
+        ceiling = Ceiling(
+            bundle=bundle,
+            versions=merged,
+            raw_excerpt=sanitize_text(versions_output)[-1500:],
+        )
         if best is None or v.gt(ceiling.max_version, best.max_version):
             best = ceiling
 
     if best is None:
-        return Ceiling(bundle=None, error="; ".join(errors) or f"no usable bundle at {ref}")
+        return Ceiling(
+            bundle=None,
+            error=sanitize_text("; ".join(errors) or f"no usable bundle at {ref}"),
+        )
     if errors:
         best = Ceiling(
             bundle=best.bundle,
             versions=best.versions,
-            raw_excerpt=best.raw_excerpt + "\n[channel errors] " + "; ".join(errors),
+            raw_excerpt=sanitize_text(best.raw_excerpt + "\n[channel errors] " + "; ".join(errors)),
         )
     return best
 
@@ -415,7 +423,7 @@ def resolve_ceiling(
     try:
         releases = list_releases(repo)
     except Exception as exc:  # network or auth failure
-        return Ceiling(bundle=None, error=f"bundle source {repo} unreadable: {exc}")
+        return Ceiling(bundle=None, error=sanitize_text(f"bundle source {repo} unreadable: {exc}"))
 
     wanted: list[dict] = []
     for channel in channels:
@@ -477,7 +485,7 @@ def resolve_ceiling(
         ceiling = Ceiling(
             bundle=bundle,
             versions=merged,
-            raw_excerpt=versions_output[-1500:],
+            raw_excerpt=sanitize_text(versions_output)[-1500:],
         )
         if best is None or v.gt(ceiling.max_version, best.max_version):
             best = ceiling
@@ -485,11 +493,11 @@ def resolve_ceiling(
             best = ceiling
 
     if best is None:
-        return Ceiling(bundle=None, error="; ".join(errors) or "no usable bundle")
+        return Ceiling(bundle=None, error=sanitize_text("; ".join(errors) or "no usable bundle"))
     if errors:
         best = Ceiling(
             bundle=best.bundle,
             versions=best.versions,
-            raw_excerpt=best.raw_excerpt + "\n[channel errors] " + "; ".join(errors),
+            raw_excerpt=sanitize_text(best.raw_excerpt + "\n[channel errors] " + "; ".join(errors)),
         )
     return best
