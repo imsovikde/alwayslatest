@@ -11,7 +11,8 @@ NUL
 keystore/
 release.jks
 .env
-tools/
+tools/*
+!tools/manifest.json
 morphe-data/
 local_logs/
 *.log

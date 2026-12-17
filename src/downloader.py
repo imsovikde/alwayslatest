@@ -2,6 +2,7 @@ import json
 import logging
 import time
 from pathlib import Path
+from urllib.parse import urljoin
 # Platform modules are imported for download_platform(), which resolves them
 # dynamically through globals()[platform] (# noqa: F401).
 from src import (
@@ -17,19 +18,49 @@ from src import (
     playstore,
 )
 
-def download_resource(url: str, name: str = None) -> Path:
-    headers = {}
-    if "apkmirror.com" in url:
-        headers["Referer"] = "https://www.apkmirror.com/"
-    res = session.get(url, headers=headers, stream=True)
+_MAX_REDIRECTS = 10
+
+
+def download_resource(
+    url: str,
+    name: str | None = None,
+    target_dir: Path | None = None,
+) -> Path:
+    current_url = utils.validate_https_url(url)
+    res = None
+    for _ in range(_MAX_REDIRECTS + 1):
+        headers = {}
+        if "apkmirror.com" in current_url:
+            headers["Referer"] = "https://www.apkmirror.com/"
+        res = session.get(current_url, headers=headers, stream=True, allow_redirects=False)
+        status = getattr(res, "status_code", 200)
+        if status in (301, 302, 303, 307, 308):
+            location = utils._get_header_ci(getattr(res, "headers", None), "location")
+            if not location:
+                break
+            current_url = utils.validate_https_url(urljoin(current_url, location))
+            continue
+        break
+    else:
+        raise RuntimeError(f"Too many redirects while downloading {url}")
+
     res.raise_for_status()
-    final_url = res.url
+    final_url = utils.validate_https_url(getattr(res, "url", None) or current_url)
 
-    if not name:
-        name = utils.extract_filename(res, fallback_url=final_url)
+    base_dir = Path(target_dir) if target_dir is not None else Path.cwd()
+    if name:
+        raw_path = Path(name)
+        candidate = raw_path if target_dir is None else (base_dir / raw_path)
+    else:
+        safe_name = utils.extract_filename(res, fallback_url=final_url)
+        candidate = Path(safe_name) if target_dir is None else (base_dir / safe_name)
 
-    filepath = Path(name)
-    total_size = int(res.headers.get('content-length', 0))
+    check_path = candidate if candidate.is_absolute() else (base_dir / candidate)
+    utils.ensure_within_directory(check_path, base_dir)
+
+    filepath = candidate
+    filepath.parent.mkdir(parents=True, exist_ok=True)
+    total_size = int(res.headers.get("content-length", 0))
     downloaded_size = 0
 
     with filepath.open("wb") as file:
@@ -42,6 +73,37 @@ def download_resource(url: str, name: str = None) -> Path:
         f"URL: {final_url} [{downloaded_size}/{total_size}] -> \"{filepath}\" [1]"
     )
 
+    return filepath
+
+
+def download_pinned_tool(
+    tool_name: str,
+    target_dir: Path | None = None,
+    manifest_path: Path | None = None,
+) -> Path:
+    """Download a manifest-pinned JAR tool and verify its SHA-256 digest."""
+    entry = utils.get_pinned_tool(tool_name, manifest_path=manifest_path)
+    owner, repo_name = entry["repo"].split("/", 1)
+    release = utils.detect_github_release(owner, repo_name, entry["tag"])
+
+    matched_asset = next(
+        (asset for asset in release.get("assets", []) if asset.get("name") == entry["asset"]),
+        None,
+    )
+    if not matched_asset:
+        raise RuntimeError(
+            f"Pinned asset {entry['asset']!r} not found in {entry['repo']}@{entry['tag']}"
+        )
+
+    filepath = download_resource(
+        matched_asset["browser_download_url"],
+        name=entry["asset"],
+        target_dir=target_dir,
+    )
+    verified_digest = utils.verify_file_sha256(filepath, entry["sha256"])
+    logging.info(
+        f"Verified {tool_name} ({entry['repo']}@{entry['tag']}): {filepath} sha256={verified_digest}"
+    )
     return filepath
 
 def download_required(source: str) -> tuple[list[Path], str]:
@@ -67,6 +129,14 @@ def download_required(source: str) -> tuple[list[Path], str]:
     PATCH_ASSET_SUFFIXES = (".mpp", ".rvp", ".jar", ".apk")
 
     for repo_info in repos_info[1:]:
+        provider = str(repo_info.get("provider") or "github").lower()
+        if provider == "github" and repo_info.get("user") and repo_info.get("repo"):
+            pinned = utils.get_pinned_tool_by_repo(f"{repo_info['user']}/{repo_info['repo']}")
+            if pinned is not None:
+                tool_key, _ = pinned
+                downloaded_files.append(download_pinned_tool(tool_key))
+                continue
+
         release = utils.detect_release(repo_info)
         entry_name = (
             repo_info.get("repo")
@@ -74,7 +144,6 @@ def download_required(source: str) -> tuple[list[Path], str]:
             or repo_info.get("name")
             or ""
         ).lower()
-        provider = str(repo_info.get("provider") or "github").lower()
 
         for asset in release["assets"]:
             asset_name = asset["name"]
@@ -93,7 +162,7 @@ def download_required(source: str) -> tuple[list[Path], str]:
 
 def download_from_bundle(bundle_info: dict) -> tuple[list[Path], str]:
     """Download resources from a bundle URL"""
-    bundle_url = bundle_info["bundle_url"]
+    bundle_url = utils.validate_https_url(bundle_info["bundle_url"])
     name = bundle_info.get("name", "bundle-patches")
     
     logging.info(f"Downloading bundle from {bundle_url}")
@@ -125,17 +194,13 @@ def download_from_bundle(bundle_info: dict) -> tuple[list[Path], str]:
                 downloaded_files.append(filepath)
                 logging.info(f"Downloaded integration: {integration.get('name', 'unknown')}")
     
-    # Also download CLI (still needed) - try ReVanced CLI first
+    # Also download pinned CLI (verified against tools/manifest.json)
     try:
-        cli_release = utils.detect_github_release("revanced", "revanced-cli", "latest")
-        for asset in cli_release["assets"]:
-            if asset["name"].endswith(".asc"):
-                continue
-            if asset["name"].endswith(".jar") and "cli" in asset["name"].lower():
-                filepath = download_resource(asset["browser_download_url"])
-                downloaded_files.append(filepath)
-                logging.info("Downloaded ReVanced CLI")
-                break
+        filepath = download_pinned_tool("revanced-cli")
+        downloaded_files.append(filepath)
+        logging.info("Downloaded verified ReVanced CLI")
+    except ValueError:
+        raise
     except Exception as e:
         logging.warning(f"Could not download ReVanced CLI: {e}")
     
@@ -313,20 +378,16 @@ def download_uptodown(
 ) -> tuple[Path | None, str | None, list[str]]:
     return download_platform(app_name, "uptodown", cli, patches, arch, override_version)
 
-def download_apkeditor() -> Path:
+def download_apkeditor(target_dir: Path | None = None) -> Path:
     max_retries = 3
     for attempt in range(max_retries):
         try:
-            release = utils.detect_github_release("REAndroid", "APKEditor", "latest")
-
-            for asset in release["assets"]:
-                if asset["name"].startswith("APKEditor") and asset["name"].endswith(".jar"):
-                    return download_resource(asset["browser_download_url"])
-
-            raise RuntimeError("APKEditor .jar file not found in the latest release")
+            return download_pinned_tool("apkeditor", target_dir=target_dir)
+        except ValueError:
+            raise
         except Exception as e:
             if attempt == max_retries - 1:
-                raise RuntimeError(f"Failed to download APKEditor after {max_retries} attempts: {e}")
+                raise RuntimeError(f"Failed to download APKEditor after {max_retries} attempts: {e}") from e
             logging.warning(f"APKEditor download attempt {attempt + 1} failed: {e}. Retrying...")
             time.sleep(2)  # Wait 2 seconds before retry
 

@@ -1,76 +1,98 @@
 #!/usr/bin/env bash
-# Download the Morphe CLI and leave it at tools/morphe-cli.jar.
+# Download the pinned Morphe CLI from tools/manifest.json, verify its SHA-256
+# digest, and leave it at tools/morphe-cli.jar.
 #
-# Resolve and each build job call this. Before it existed the two jobs each
-# ran a single `gh release download --pattern '*all.jar'`: one 502 from
-# api.github.com, or an upstream rename of that asset, and all 29 jobs died
-# before doing any work.
+# Fail closed on missing pinned assets or digest mismatches: never fall back to
+# unverified `latest` releases or wildcard `*.jar` downloads.
 #
-# The tag is pinned. This pipeline's guards parse the CLI's log lines and its
-# bundle reader depends on the current .mpp format; a surprise major release
-# would break 28 build jobs at once, unattended, with no human in the loop.
-# v2.7.0 is the release every observed run used. MORPHE_CLI_TAG overrides it.
-# If the pinned tag disappears, the script falls back to the newest release
-# instead of turning the whole catalogue red.
-#
-# Every download is retried because the failure that matters is transient. The
-# `*.jar` fallback exists because the asset name is upstream's to change; if
-# it does, the pipeline logs a warning and keeps building. The newest jar wins,
-# so a stray older asset in the same release cannot shadow the current one.
+# Manual override: MORPHE_CLI_TAG is supported ONLY when paired with an explicit
+# MORPHE_CLI_SHA256 digest (and optional MORPHE_CLI_ASSET).
 set -euo pipefail
 
-REPO="MorpheApp/morphe-cli"
+MANIFEST="${TOOLS_MANIFEST:-tools/manifest.json}"
 DEST="tools/morphe-cli.jar"
-TAG="${MORPHE_CLI_TAG:-v2.7.0}"
+
+if [ ! -f "$MANIFEST" ]; then
+  echo "::error::tool manifest not found at $MANIFEST"
+  exit 1
+fi
+
+mapfile -t MANIFEST_FIELDS < <(
+  python3 - "$MANIFEST" <<'PY'
+import json, sys
+
+with open(sys.argv[1], encoding="utf-8") as fh:
+    data = json.load(fh)
+entry = (data.get("tools") or {}).get("morphe-cli") or {}
+for key in ("repo", "tag", "asset", "sha256"):
+    val = (entry.get(key) or "").strip()
+    if not val:
+        raise SystemExit(f"missing tools.morphe-cli.{key} in {sys.argv[1]}")
+    print(val)
+PY
+)
+
+REPO="${MANIFEST_FIELDS[0]}"
+TAG="${MANIFEST_FIELDS[1]}"
+ASSET="${MANIFEST_FIELDS[2]}"
+EXPECTED_SHA256="${MANIFEST_FIELDS[3]}"
+
+if [ -n "${MORPHE_CLI_TAG:-}" ] || [ -n "${MORPHE_CLI_SHA256:-}" ]; then
+  if [ -z "${MORPHE_CLI_TAG:-}" ] || [ -z "${MORPHE_CLI_SHA256:-}" ]; then
+    echo "::error::MORPHE_CLI_TAG and MORPHE_CLI_SHA256 must both be set when overriding the pinned Morphe CLI release"
+    exit 1
+  fi
+  TAG="$MORPHE_CLI_TAG"
+  EXPECTED_SHA256="$MORPHE_CLI_SHA256"
+  if [ -n "${MORPHE_CLI_ASSET:-}" ]; then
+    ASSET="$MORPHE_CLI_ASSET"
+  fi
+fi
+
+EXPECTED_SHA256="${EXPECTED_SHA256,,}"
+if [[ ! "$EXPECTED_SHA256" =~ ^[0-9a-f]{64}$ ]]; then
+  echo "::error::invalid expected SHA-256 digest for morphe-cli: '$EXPECTED_SHA256'"
+  exit 1
+fi
 
 mkdir -p tools
 rm -f tools/*.jar
 
 download_pinned() {
-  # The tag is a positional argument. `gh release download` has no --tag flag;
-  # the first version of this function used one and every download failed into
-  # the newest-release fallback, which is why run 49212233905 logged
-  # "(newest release)" for a pin that was supposed to be v2.7.0.
-  gh release download "$TAG" --repo "$REPO" --pattern "$1" --dir tools --clobber
-}
-
-download_latest() {
-  gh release download --repo "$REPO" --pattern "$1" --dir tools --clobber
+  gh release download "$TAG" --repo "$REPO" --pattern "$ASSET" --dir tools --clobber
 }
 
 ok=0
 for attempt in 1 2 3; do
-  if download_pinned '*all.jar'; then ok=1; break; fi
-  echo "::warning::morphe-cli $TAG download failed (attempt $attempt of 3)"
-  sleep $((attempt * 15))
+  if download_pinned; then
+    ok=1
+    break
+  fi
+  echo "::warning::morphe-cli $TAG ($ASSET) download failed (attempt $attempt of 3)"
+  if [ "$attempt" -lt 3 ]; then
+    sleep "${FETCH_RETRY_SLEEP:-$((attempt * 15))}"
+  fi
 done
 
-# The asset can be renamed in the pinned release, or the tag can be withdrawn.
-# Either way the newest release is a better outcome than a red catalogue, and
-# the log says which release the jar came from.
 if [ "$ok" -ne 1 ]; then
-  echo "::warning::$TAG did not provide *all.jar; trying the newest release"
-  for attempt in 1 2 3; do
-    if download_latest '*all.jar'; then ok=1; TAG="newest release"; break; fi
-    echo "::warning::newest release download failed (attempt $attempt of 3)"
-    sleep $((attempt * 15))
-  done
+  echo "::error::failed to download pinned morphe-cli asset '$ASSET' from $REPO@$TAG"
+  exit 1
 fi
 
-if [ "$ok" -ne 1 ]; then
-  echo "::warning::no *all.jar asset; falling back to the newest *.jar in the release"
-  if download_latest '*.jar'; then TAG="newest release"; fi
+jar="tools/$ASSET"
+if [ ! -f "$jar" ]; then
+  echo "::error::pinned morphe-cli asset '$ASSET' not found after download from $REPO@$TAG"
+  rm -f tools/*.jar
+  exit 1
 fi
 
-jar=$(ls -t tools/*all.jar 2>/dev/null | head -n 1 || true)
-if [ -z "$jar" ]; then
-  jar=$(ls -t tools/*.jar 2>/dev/null | head -n 1 || true)
-fi
-if [ -z "$jar" ]; then
-  echo "::error::the Morphe CLI release carries no jar"
+actual_sha256=$(sha256sum "$jar" | awk '{print tolower($1)}')
+if [ "$actual_sha256" != "$EXPECTED_SHA256" ]; then
+  echo "::error::SHA-256 mismatch for $REPO@$TAG ($ASSET): expected $EXPECTED_SHA256, got $actual_sha256"
+  rm -f "$jar" "$DEST"
   exit 1
 fi
 
 mv "$jar" "$DEST"
-echo "patcher: $DEST ($(stat -c %s "$DEST") bytes) from $(basename "$jar") ($TAG)"
+echo "patcher: $DEST ($(stat -c %s "$DEST") bytes) from $ASSET ($TAG) sha256=$actual_sha256"
 ls -la tools

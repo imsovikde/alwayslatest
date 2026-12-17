@@ -1,4 +1,5 @@
 import base64
+import hashlib
 import json
 import os
 import re
@@ -579,25 +580,207 @@ def get_supported_versions(package_name: str, cli: str, patches: list[Path]) -> 
     return versions
 
 
+TOOLS_MANIFEST_PATH = Path(__file__).resolve().parent.parent / "tools" / "manifest.json"
+_HEX_SHA256_RE = re.compile(r"^[0-9a-fA-F]{64}$")
+_CONTROL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f]")
+_WINDOWS_DRIVE_RE = re.compile(r"^[A-Za-z]:")
+
+
+def sanitize_filename(filename: str) -> str:
+    """Return a safe single-segment basename or raise ValueError.
+
+    Strips null bytes, control characters, Windows drive letters, path
+    separators, and parent directory segments. Rejects empty or dot-only names.
+    """
+    if not isinstance(filename, str):
+        raise ValueError(f"Unsafe or non-string filename: {filename!r}")
+
+    cleaned = _CONTROL_CHARS_RE.sub("", filename)
+    cleaned = cleaned.replace("\\", "/")
+    cleaned = _WINDOWS_DRIVE_RE.sub("", cleaned)
+    cleaned = cleaned.rstrip("/")
+
+    if not cleaned:
+        raise ValueError(f"Unsafe or empty filename: {filename!r}")
+
+    candidate = cleaned.split("/")[-1]
+    candidate = _WINDOWS_DRIVE_RE.sub("", candidate).strip()
+
+    if (
+        not candidate
+        or candidate in (".", "..")
+        or all(ch == "." for ch in candidate)
+        or "/" in candidate
+        or "\\" in candidate
+        or "\x00" in candidate
+    ):
+        raise ValueError(f"Unsafe or empty filename: {filename!r}")
+
+    return candidate
+
+
+def validate_https_url(url: str) -> str:
+    """Require an https:// URL with a non-empty host before any network fetch."""
+    if not isinstance(url, str) or not url.strip():
+        raise ValueError(f"Refusing empty or non-string URL: {url!r}")
+    parsed = urlparse(url.strip())
+    if parsed.scheme.lower() != "https" or not parsed.netloc:
+        raise ValueError(f"Refusing non-HTTPS URL: {url!r}")
+    return url.strip()
+
+
+def ensure_within_directory(path: Path, target_dir: Path) -> Path:
+    """Verify that ``path`` resolves inside ``target_dir``."""
+    base = Path(target_dir).resolve()
+    resolved = Path(path).resolve()
+    if not resolved.is_relative_to(base):
+        raise ValueError(f"Path {path} escapes target directory {base}")
+    return resolved
+
+
+def safe_extract_zip(archive_path: Path, target_dir: Path) -> list[Path]:
+    """Safely extract a ZIP archive, rejecting traversal paths and symlinks."""
+    base = Path(target_dir).resolve()
+    base.mkdir(parents=True, exist_ok=True)
+    extracted: list[Path] = []
+
+    with zipfile.ZipFile(archive_path, "r") as zf:
+        for info in zf.infolist():
+            member_name = info.filename
+            if not member_name:
+                continue
+            # Reject symlinks encoded in Unix file mode bits.
+            unix_mode = (info.external_attr >> 16) & 0o170000
+            if unix_mode == 0o120000:
+                raise ValueError(f"Refusing symlink entry in archive: {member_name!r}")
+
+            normalized = member_name.replace("\\", "/")
+            if normalized.startswith("/") or _WINDOWS_DRIVE_RE.match(normalized):
+                raise ValueError(f"Refusing absolute archive entry: {member_name!r}")
+            parts = [p for p in normalized.split("/") if p]
+            if any(p == ".." for p in parts):
+                raise ValueError(f"Refusing parent-traversal archive entry: {member_name!r}")
+
+            dest = ensure_within_directory(base / Path(*parts), base)
+            if info.is_dir() or normalized.endswith("/"):
+                dest.mkdir(parents=True, exist_ok=True)
+                continue
+
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            with zf.open(info, "r") as src_fh, dest.open("wb") as dst_fh:
+                shutil.copyfileobj(src_fh, dst_fh)
+            extracted.append(dest)
+
+    return extracted
+
+
+def load_tool_manifest(manifest_path: Path | None = None) -> dict:
+    """Load the pinned tool manifest from tools/manifest.json."""
+    path = Path(manifest_path) if manifest_path is not None else TOOLS_MANIFEST_PATH
+    with path.open(encoding="utf-8") as fh:
+        data = json.load(fh)
+    tools = data.get("tools")
+    if not isinstance(tools, dict):
+        raise ValueError(f"Invalid tool manifest at {path}: missing 'tools' object")
+    return tools
+
+
+def get_pinned_tool(tool_name: str, manifest_path: Path | None = None) -> dict:
+    """Return validated pinned tool metadata (repo, tag, asset, sha256)."""
+    tools = load_tool_manifest(manifest_path)
+    entry = tools.get(tool_name)
+    if not isinstance(entry, dict):
+        raise KeyError(f"Tool {tool_name!r} is not pinned in tool manifest")
+    for field in ("repo", "tag", "asset", "sha256"):
+        val = (entry.get(field) or "").strip()
+        if not val:
+            raise ValueError(f"Pinned tool {tool_name!r} is missing required field {field!r}")
+    if not _HEX_SHA256_RE.match(entry["sha256"].strip()):
+        raise ValueError(
+            f"Pinned tool {tool_name!r} has invalid sha256 digest: {entry['sha256']!r}"
+        )
+    return {
+        "repo": entry["repo"].strip(),
+        "tag": entry["tag"].strip(),
+        "asset": sanitize_filename(entry["asset"].strip()),
+        "sha256": entry["sha256"].strip().lower(),
+    }
+
+
+def get_pinned_tool_by_repo(
+    repo: str, manifest_path: Path | None = None
+) -> tuple[str, dict] | None:
+    """Look up a pinned tool entry by its ``owner/repo`` identifier (case-insensitive)."""
+    needle = (repo or "").strip().lower()
+    if not needle:
+        return None
+    tools = load_tool_manifest(manifest_path)
+    for tool_name, entry in tools.items():
+        if isinstance(entry, dict) and (entry.get("repo") or "").strip().lower() == needle:
+            return tool_name, get_pinned_tool(tool_name, manifest_path=manifest_path)
+    return None
+
+
+def compute_sha256(filepath: Path) -> str:
+    """Return the lowercase hexadecimal SHA-256 digest of ``filepath``."""
+    digest = hashlib.sha256()
+    with Path(filepath).open("rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def verify_file_sha256(filepath: Path, expected_sha256: str) -> str:
+    """Verify ``filepath`` matches ``expected_sha256``, deleting and raising on mismatch."""
+    expected = (expected_sha256 or "").strip().lower()
+    if not _HEX_SHA256_RE.match(expected):
+        raise ValueError(f"Invalid expected SHA-256 digest: {expected_sha256!r}")
+    actual = compute_sha256(filepath)
+    if actual != expected:
+        Path(filepath).unlink(missing_ok=True)
+        raise ValueError(
+            f"SHA-256 mismatch for {Path(filepath).name}: expected {expected}, got {actual}"
+        )
+    return actual
+
+
+def _get_header_ci(headers, key: str) -> str | None:
+    if not headers:
+        return None
+    val = headers.get(key)
+    if val is not None:
+        return val
+    lower_key = key.lower()
+    for k, v in headers.items():
+        if str(k).lower() == lower_key:
+            return v
+    return None
+
+
+def _extract_cd_filename(header_value: str) -> str | None:
+    _, params = parse_header(header_value)
+    filename = params.get("filename") or params.get("filename*")
+    if not filename:
+        return None
+    if "''" in filename:
+        filename = filename.split("''", 1)[1]
+    return sanitize_filename(unquote(filename))
+
+
 def extract_filename(response, fallback_url=None) -> str:
-    cd = response.headers.get('content-disposition')
+    cd = _get_header_ci(getattr(response, "headers", None), "content-disposition")
     if cd:
-        _, params = parse_header(cd)
-        filename = params.get('filename') or params.get('filename*')
-        if filename:
-            return unquote(filename)
+        extracted = _extract_cd_filename(cd)
+        if extracted:
+            return extracted
 
     parsed = urlparse(response.url)
     query_params = parse_qs(parsed.query)
-    rcd = query_params.get('response-content-disposition')
+    rcd = query_params.get("response-content-disposition")
     if rcd:
-        _, params = parse_header(unquote(rcd[0]))
-        filename = params.get('filename') or params.get('filename*')
-        if filename:
-            return unquote(filename)
-
-    path = urlparse(fallback_url or response.url).path
-    name = unquote(Path(path).name)
+        extracted = _extract_cd_filename(unquote(rcd[0]))
+        if extracted:
+            return extracted
 
     # APKPure signs download URLs with `_fn=<base64 of the real filename>`, and
     # the path itself is an opaque token. Without this the saved file is called
@@ -609,12 +792,14 @@ def extract_filename(response, fallback_url=None) -> str:
             decoded = base64.b64decode(
                 encoded[0] + "=" * (-len(encoded[0]) % 4)
             ).decode("utf-8")
-            if decoded:
-                return decoded.replace("/", "_").replace("\\", "_")
         except Exception:
-            pass
+            decoded = ""
+        if decoded:
+            return sanitize_filename(decoded)
 
-    return name
+    path = urlparse(fallback_url or response.url).path
+    name = unquote(Path(path).name)
+    return sanitize_filename(name)
 
 def gh_api_request(endpoint: str) -> dict:
     """Make a GitHub API request using the 'gh' CLI or HTTP session fallback."""

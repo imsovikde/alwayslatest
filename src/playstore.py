@@ -469,22 +469,22 @@ def _merge_splits(splits_dir: Path, output_apk: Path, target_arch: str = "univer
 
 
 def _find_or_download_apkeditor() -> Path | None:
-    """Find APKEditor JAR in the current directory, or try to download it."""
-    # Check working directory first
-    for jar in sorted(Path(".").glob("APKEditor*.jar"), reverse=True):
-        return jar
+    """Find a verified pinned APKEditor JAR locally, or download and verify it."""
+    from src import utils
 
-    # Try downloading latest release from GitHub
+    entry = utils.get_pinned_tool("apkeditor")
+    local_candidate = Path(entry["asset"])
+    if local_candidate.exists():
+        utils.verify_file_sha256(local_candidate, entry["sha256"])
+        return local_candidate
+
     try:
-        from src import gh
-        repo = gh.get_repo("REAndroid/APKEditor")
-        release = repo.get_latest_release()
-        for asset in release.get_assets():
-            if asset.name.startswith("APKEditor") and asset.name.endswith(".jar"):
-                from src.downloader import download_resource
-                path = download_resource(asset.browser_download_url)
-                logging.info(f"PlayStore: downloaded APKEditor to {path}")
-                return path
+        from src.downloader import download_apkeditor
+        path = download_apkeditor()
+        logging.info(f"PlayStore: downloaded verified APKEditor to {path}")
+        return path
+    except ValueError:
+        raise
     except Exception as e:
         logging.warning(f"PlayStore: could not fetch APKEditor: {e}")
 
