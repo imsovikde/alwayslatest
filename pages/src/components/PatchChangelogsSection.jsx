@@ -40,9 +40,9 @@ export function PatchChangelogsSection({ patchChangelogs, onFilterByApp }) {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
         <div>
           <div className="flex items-center gap-2">
-            <h3 className="text-lg sm:text-xl font-bold tracking-tight">
+            <h2 className="text-lg sm:text-xl font-bold tracking-tight">
               What&apos;s new in patches
-            </h3>
+            </h2>
             <span className="px-2 py-0.5 rounded-md bg-muted text-muted-foreground text-[11px] font-semibold">
               {entries.length} updated
             </span>
@@ -154,7 +154,7 @@ export function PatchChangelogsSection({ patchChangelogs, onFilterByApp }) {
                   )}
                   {isExpanded && (
                     <div className="pt-3 mt-1 border-t border-border">
-                      <ChangelogViewer text={data.body} />
+                      <ChangelogViewer text={data.body} headingLevel={3} />
                     </div>
                   )}
                 </div>

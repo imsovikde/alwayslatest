@@ -19,7 +19,7 @@ export function Sidebar({ activeTab, setActiveTab, theme, toggleTheme }) {
       </div>
 
       {/* Navigation */}
-      <nav className="flex-1 overflow-y-auto py-4 px-3 space-y-1">
+      <nav aria-label="Primary navigation" className="flex-1 overflow-y-auto py-4 px-3 space-y-1">
         <p className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider px-3 pb-1">
           Menu
         </p>

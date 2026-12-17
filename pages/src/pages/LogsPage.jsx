@@ -4,6 +4,7 @@ import {
   Plus, Minus, Zap, ExternalLink, Calendar, Package, Globe
 } from 'lucide-react';
 import { ChangelogViewer } from '../components/ChangelogViewer';
+import { PageHeader } from '../components/PageHeader';
 import { formatTimeAgo } from '../utils/dateUtils';
 
 const DL_LABELS = {
@@ -106,12 +107,18 @@ export function LogsPage() {
 
   const toggle = (idx) => setExpanded(prev => ({ ...prev, [idx]: !prev[idx] }));
 
+  const logsSubtitle =
+    'Per-app results from the latest pipeline run — download source, every patch switch, and upstream changelogs.';
+
   if (loading) {
     return (
-      <div className="w-full flex items-center justify-center min-h-[50vh]">
-        <div className="flex flex-col items-center gap-3 fade-up">
-          <div className="w-7 h-7 rounded-full border-2 border-border border-t-foreground animate-spin" />
-          <p className="text-muted-foreground text-xs font-medium">Loading build logs…</p>
+      <div className="p-4 sm:p-6 md:p-8 max-w-4xl mx-auto w-full fade-up space-y-5">
+        <PageHeader title="Build logs" subtitle={logsSubtitle} />
+        <div className="w-full flex items-center justify-center min-h-[50vh]">
+          <div className="flex flex-col items-center gap-3 fade-up">
+            <div className="w-7 h-7 rounded-full border-2 border-border border-t-foreground animate-spin" />
+            <p className="text-muted-foreground text-xs font-medium">Loading build logs…</p>
+          </div>
         </div>
       </div>
     );
@@ -120,30 +127,30 @@ export function LogsPage() {
   return (
     <div className="p-4 sm:p-6 md:p-8 max-w-4xl mx-auto w-full fade-up space-y-5">
       {/* Header */}
-      <div className="pb-5 border-b border-border">
-        <h2 className="text-2xl sm:text-3xl font-bold tracking-tight">Build logs</h2>
-        <p className="text-muted-foreground text-[13px] sm:text-sm mt-1">
-          Per-app results from the latest pipeline run — download source, every patch switch, and upstream changelogs.
-        </p>
-        <div className="flex flex-wrap gap-2 mt-4">
-          {[
-            { label: 'Total', value: counts.total },
-            { label: 'Success', value: counts.success },
-            { label: 'Failed', value: counts.failed },
-          ].map(s => (
-            <div key={s.label} className="px-3 py-1.5 rounded-lg border border-border bg-card">
-              <span className="text-[11px] text-muted-foreground font-medium mr-2">{s.label}</span>
-              <span className="text-sm font-bold font-mono">{s.value}</span>
-            </div>
-          ))}
-          {manifest?.updated_at && (
-            <div className="px-3 py-1.5 rounded-lg border border-border bg-card flex items-center gap-1.5 text-xs text-muted-foreground">
-              <Calendar size={12} />
-              <span>Updated {formatTimeAgo(manifest.updated_at)}</span>
-            </div>
-          )}
-        </div>
-      </div>
+      <PageHeader
+        title="Build logs"
+        subtitle={logsSubtitle}
+        meta={
+          <>
+            {[
+              { label: 'Total', value: counts.total },
+              { label: 'Success', value: counts.success },
+              { label: 'Failed', value: counts.failed },
+            ].map(s => (
+              <div key={s.label} className="px-3 py-1.5 rounded-lg border border-border bg-card">
+                <span className="text-[11px] text-muted-foreground font-medium mr-2">{s.label}</span>
+                <span className="text-sm font-bold font-mono">{s.value}</span>
+              </div>
+            ))}
+            {manifest?.updated_at && (
+              <div className="px-3 py-1.5 rounded-lg border border-border bg-card flex items-center gap-1.5 text-xs text-muted-foreground">
+                <Calendar size={12} />
+                <span>Updated {formatTimeAgo(manifest.updated_at)}</span>
+              </div>
+            )}
+          </>
+        }
+      />
 
       {/* Search + status filter */}
       <div className="flex flex-col sm:flex-row gap-2">
@@ -185,7 +192,7 @@ export function LogsPage() {
       {!rows.length ? (
         <div className="text-center p-12 border border-border rounded-xl">
           <Package size={28} className="mx-auto mb-3 text-muted-foreground" />
-          <h3 className="text-sm font-semibold mb-1">No matching builds</h3>
+          <h2 className="text-sm font-semibold mb-1">No matching builds</h2>
           <p className="text-muted-foreground text-xs">Try a different search or filter.</p>
         </div>
       ) : (
@@ -282,7 +289,7 @@ export function LogsPage() {
                           )}
                         </p>
                         <div className="rounded-lg border border-border p-3.5 max-h-80 overflow-y-auto">
-                          <ChangelogViewer text={entry.patch_changelog} />
+                          <ChangelogViewer text={entry.patch_changelog} headingLevel={2} />
                         </div>
                       </div>
                     )}

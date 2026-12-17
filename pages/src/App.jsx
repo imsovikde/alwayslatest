@@ -30,6 +30,13 @@ function App() {
 
   return (
     <div className="flex h-[100dvh] w-full bg-background text-foreground overflow-hidden font-sans">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[200] focus:px-4 focus:py-2 focus:rounded-lg focus:bg-foreground focus:text-background focus:text-sm focus:font-semibold focus:shadow-lg focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2 focus:ring-offset-background"
+      >
+        Skip to main content
+      </a>
+
       {/* Desktop sidebar */}
       <Sidebar
         activeTab={activeTab}
@@ -69,7 +76,11 @@ function App() {
           </div>
         </header>
 
-        <main className="flex-1 h-full overflow-y-auto pb-20 md:pb-0">
+        <main
+          id="main-content"
+          tabIndex={-1}
+          className="flex-1 h-full overflow-y-auto pb-20 md:pb-0 focus:outline-none"
+        >
           {activeTab === 'store' && <StorePage />}
           {activeTab === 'request' && <RequestPage onOpenStore={() => setActiveTab('store')} />}
           {activeTab === 'logs' && <LogsPage />}

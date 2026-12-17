@@ -83,9 +83,9 @@ export function AppCard({ appName, appEntries, isRecentlyUpdated, manifestUpdate
         </div>
 
         {/* Title and category */}
-        <h4 className="text-[15px] sm:text-base font-bold tracking-tight truncate text-foreground mb-1">
+        <h3 className="text-[15px] sm:text-base font-bold tracking-tight truncate text-foreground mb-1">
           {meta.name}
-        </h4>
+        </h3>
 
         {packageName && (
           <button

@@ -18,6 +18,7 @@ import {
   TriangleAlert,
 } from 'lucide-react';
 import { ChangelogViewer } from '../components/ChangelogViewer';
+import { PageHeader } from '../components/PageHeader';
 import { formatTimeAgo } from '../utils/dateUtils';
 import {
   APP_RE,
@@ -431,30 +432,28 @@ export function RequestPage({ onOpenStore }) {
   return (
     <div className="p-4 sm:p-6 md:p-8 max-w-3xl mx-auto w-full fade-up space-y-5">
       {/* Header */}
-      <div className="pb-5 border-b border-border">
-        <h2 className="text-2xl sm:text-3xl font-bold tracking-tight">Request a build</h2>
-        <p className="text-muted-foreground text-[13px] sm:text-sm mt-1">
-          Request any app and the pipeline builds it right away. The APK is published in the latest
-          release; a maintainer can add the keep label to list the app in the store and rebuild it on
-          future updates. Builds default to arm64-v8a with automatic universal fallback if device-specific splits are unavailable.
-        </p>
-        <div className="flex flex-wrap gap-2 mt-4">
-          <div className="px-3 py-1.5 rounded-lg border border-border bg-card flex items-center gap-1.5 text-xs text-muted-foreground">
-            <ShieldCheck size={12} />
-            <span>{catalogSummary}</span>
-          </div>
-          <a
-            href={WORKFLOW_URL}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="px-3 py-1.5 rounded-lg border border-border bg-card flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground transition-colors"
-          >
-            <Terminal size={12} />
-            <span>Pipeline</span>
-            <ExternalLink size={11} />
-          </a>
-        </div>
-      </div>
+      <PageHeader
+        title="Request a build"
+        subtitle="Request any app and the pipeline builds it right away. The APK is published in the latest release; a maintainer can add the keep label to list the app in the store and rebuild it on future updates. Builds default to arm64-v8a with automatic universal fallback if device-specific splits are unavailable."
+        meta={
+          <>
+            <div className="px-3 py-1.5 rounded-lg border border-border bg-card flex items-center gap-1.5 text-xs text-muted-foreground">
+              <ShieldCheck size={12} />
+              <span>{catalogSummary}</span>
+            </div>
+            <a
+              href={WORKFLOW_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="px-3 py-1.5 rounded-lg border border-border bg-card flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground transition-colors"
+            >
+              <Terminal size={12} />
+              <span>Pipeline</span>
+              <ExternalLink size={11} />
+            </a>
+          </>
+        }
+      />
 
       {/* Finish-on-GitHub notice */}
       {notice && (
@@ -484,10 +483,10 @@ export function RequestPage({ onOpenStore }) {
       {/* Form */}
       <section className="bg-card rounded-xl border border-border p-4 space-y-4">
         <div className="flex items-center justify-between gap-3">
-          <h3 className="flex items-center gap-1.5 text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">
+          <h2 className="flex items-center gap-1.5 text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">
             <PackagePlus size={12} />
             New request
-          </h3>
+          </h2>
           <span className="text-[11px] text-muted-foreground">Requires a GitHub account</span>
         </div>
 
@@ -755,9 +754,9 @@ export function RequestPage({ onOpenStore }) {
       {/* Tracker */}
       <section ref={trackerRef} className="space-y-3 scroll-mt-4">
         <div className="flex items-center justify-between gap-3">
-          <h3 className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">
+          <h2 className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">
             Your requests
-          </h3>
+          </h2>
           <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
             {poll.checkedAt > 0 && <span>Checked {formatTimeAgo(new Date(poll.checkedAt).toISOString())}</span>}
             <button
@@ -840,7 +839,7 @@ export function RequestPage({ onOpenStore }) {
                         </p>
                       ) : (
                         <div className="max-h-72 overflow-y-auto rounded-lg border border-border p-3">
-                          <ChangelogViewer text={detail.text} />
+                          <ChangelogViewer text={detail.text} headingLevel={3} />
                         </div>
                       )}
                     </div>
@@ -894,9 +893,9 @@ export function RequestPage({ onOpenStore }) {
       {recentRequests.length > 0 && (
         <section className="space-y-3">
           <div className="flex items-center justify-between gap-3">
-            <h3 className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">
+            <h2 className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">
               Recent requests
-            </h3>
+            </h2>
             <a
               href={ISSUES_URL}
               target="_blank"
@@ -934,9 +933,9 @@ export function RequestPage({ onOpenStore }) {
 
       {/* How it works */}
       <section className="bg-card rounded-xl border border-border p-4 space-y-3">
-        <h3 className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">
+        <h2 className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">
           How it works
-        </h3>
+        </h2>
         <ol className="space-y-2.5">
           {[
             'The request opens a prefilled GitHub issue — press Create there to send it.',
