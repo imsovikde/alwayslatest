@@ -3,7 +3,7 @@ import logging
 import re
 from sys import exit
 from pathlib import Path
-from os import getenv
+from os import environ, getenv
 import subprocess
 from dotenv import load_dotenv
 
@@ -13,6 +13,38 @@ from src import (
     utils,
     downloader
 )
+
+
+def _sign_apk(
+    apksigner: str | Path,
+    keystore_path: str | Path,
+    keystore_pass: str,
+    key_alias: str,
+    key_pass: str,
+    input_apk: str | Path,
+    output_apk: str | Path,
+    extra: list[str] | None = None,
+) -> str | None:
+    """Sign an APK with apksigner, passing passwords via child process env."""
+    sign_env = {
+        **environ,
+        "KEYSTORE_PASS": keystore_pass,
+        "KEY_PASS": key_pass,
+    }
+    return utils.run_process(
+        [
+            str(apksigner), "sign", "--verbose",
+            *(extra or []),
+            "--ks", str(keystore_path),
+            "--ks-pass", "env:KEYSTORE_PASS",
+            "--key-pass", "env:KEY_PASS",
+            "--ks-key-alias", key_alias,
+            "--in", str(input_apk), "--out", str(output_apk),
+        ],
+        capture=True,
+        stream=True,
+        env=sign_env,
+    )
 
 def _should_retry_with_older_version(output: str | None) -> bool:
     """Detect common patterns that indicate the chosen app version is not
@@ -909,15 +941,16 @@ def run_build(app_name: str, source: str, arch: str = "universal", report: dict 
             )
 
         def _sign(extra: list[str] | None = None) -> None:
-            utils.run_process([
-                str(apksigner), "sign", "--verbose",
-                *(extra or []),
-                "--ks", keystore_path,
-                "--ks-pass", f"pass:{keystore_pass}",
-                "--key-pass", f"pass:{key_pass}",
-                "--ks-key-alias", key_alias,
-                "--in", str(output_apk), "--out", str(signed_apk),
-            ], capture=True, stream=True)
+            _sign_apk(
+                apksigner=apksigner,
+                keystore_path=keystore_path,
+                keystore_pass=keystore_pass,
+                key_alias=key_alias,
+                key_pass=key_pass,
+                input_apk=output_apk,
+                output_apk=signed_apk,
+                extra=extra,
+            )
 
         try:
             _sign()

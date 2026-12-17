@@ -7,7 +7,7 @@ import time
 import logging
 import struct
 import zipfile
-from typing import Iterable, List, Optional
+from typing import Iterable, List, Mapping, Optional
 from src import gh
 import subprocess
 from pathlib import Path
@@ -145,7 +145,8 @@ def run_process(
     stream: bool = False,
     silent: bool = False,
     check: bool = True,
-    shell: bool = False
+    shell: bool = False,
+    env: Optional[Mapping[str, str]] = None,
 ) -> Optional[str]:
     process = subprocess.Popen(
         command,
@@ -153,7 +154,8 @@ def run_process(
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,
-        shell=shell
+        shell=shell,
+        env=env,
     )
 
     output_lines = []
