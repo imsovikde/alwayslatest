@@ -10,7 +10,7 @@ export function MobileNav({ activeTab, setActiveTab }) {
   ];
 
   return (
-    <nav className="md:hidden fixed bottom-0 left-0 right-0 bg-background border-t border-border z-50">
+    <nav className="md:hidden shrink-0 bg-background border-t border-border">
       <div className="grid grid-cols-4 px-2 pb-[env(safe-area-inset-bottom)]">
         {tabs.map((tab) => {
           const Icon = tab.icon;
