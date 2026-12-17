@@ -38,7 +38,7 @@ function App() {
         toggleTheme={toggleTheme}
       />
 
-      {/* Content column (mobile header + scrollable page) */}
+      {/* Content column (mobile header + scrollable page + mobile bottom nav) */}
       <div className="flex-1 h-full flex flex-col min-w-0">
         {/* Mobile top bar */}
         <header className="md:hidden shrink-0 h-14 flex items-center justify-between px-4 border-b border-border bg-background">
@@ -69,16 +69,16 @@ function App() {
           </div>
         </header>
 
-        <main className="flex-1 h-full overflow-y-auto pb-20 md:pb-0">
+        <main className="flex-1 min-h-0 overflow-y-auto">
           {activeTab === 'store' && <StorePage />}
           {activeTab === 'request' && <RequestPage onOpenStore={() => setActiveTab('store')} />}
           {activeTab === 'logs' && <LogsPage />}
           {activeTab === 'info' && <InfoPage />}
         </main>
-      </div>
 
-      {/* Mobile bottom navigation */}
-      <MobileNav activeTab={activeTab} setActiveTab={setActiveTab} />
+        {/* Mobile bottom navigation */}
+        <MobileNav activeTab={activeTab} setActiveTab={setActiveTab} />
+      </div>
     </div>
   );
 }
