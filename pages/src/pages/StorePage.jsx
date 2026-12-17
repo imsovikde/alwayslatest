@@ -14,6 +14,7 @@ import {
 import { PatchChangelogsSection } from '../components/PatchChangelogsSection';
 import { AppCard } from '../components/AppCard';
 import { FilterBar } from '../components/FilterBar';
+import { IconAction } from '../components/IconAction';
 import { formatTimeAgo } from '../utils/dateUtils';
 import { getAppMeta } from '../utils/appMeta';
 
@@ -200,15 +201,15 @@ export function StorePage() {
             <Smartphone size={14} className="text-foreground" />
             <span>Obtainium setup</span>
           </button>
-          <a
+          <IconAction
             href={`${import.meta.env.BASE_URL}downloads.html`}
             target="_blank"
             rel="noopener noreferrer"
+            icon={<Download size={13} />}
+            label="All downloads"
+            responsive
             className="flex items-center gap-1.5 h-9 px-3 rounded-xl border border-border text-xs sm:text-[13px] font-medium bg-card hover:bg-muted text-muted-foreground hover:text-foreground transition-all shadow-xs"
-          >
-            <Download size={13} />
-            <span className="hidden sm:inline">All downloads</span>
-          </a>
+          />
           <div className="flex items-center gap-1.5 h-9 px-3 rounded-xl border border-border text-xs text-muted-foreground bg-muted/20">
             <Clock size={12} />
             <span>{formatTimeAgo(manifest?.updated_at)}</span>
