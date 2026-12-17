@@ -372,7 +372,7 @@ export function StorePage() {
                   readOnly
                   value={BULK_URL}
                   onFocus={(e) => e.target.select()}
-                  className="flex-1 h-10 bg-background border border-border rounded-xl px-3 text-xs font-mono focus:outline-none focus:border-foreground min-w-0"
+                  className="flex-1 h-10 bg-background border border-border rounded-xl px-3 text-xs font-mono focus:border-foreground min-w-0"
                 />
                 <button
                   onClick={() => {

@@ -82,7 +82,7 @@ export function PatchChangelogsSection({ patchChangelogs, onFilterByApp }) {
               <button
                 onClick={() => toggleExpand(sourceKey)}
                 aria-expanded={isExpanded}
-                className="w-full p-4 flex items-center justify-between gap-3 text-left hover:bg-muted/50 transition-colors"
+                className="w-full p-4 flex items-center justify-between gap-3 text-left hover:bg-muted/50 transition-colors focus-visible:outline-offset-[-2px]"
               >
                 <div className="flex items-center gap-3 min-w-0">
                   <div className="w-9 h-9 rounded-lg bg-muted flex items-center justify-center shrink-0">
