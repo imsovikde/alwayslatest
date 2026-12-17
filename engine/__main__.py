@@ -44,6 +44,7 @@ from .freshness import (
 )
 from .freshness.model import FreshnessRecord
 from .freshness import version as v
+from .publish.hygiene import scan_file
 from .publish.notes import render_release_notes
 
 DEFAULT_CLI = ROOT / "tools" / "morphe-cli.jar"
@@ -450,6 +451,31 @@ def cmd_build(args: argparse.Namespace) -> int:
     return result.returncode
 
 
+def cmd_check_hygiene(args: argparse.Namespace) -> int:
+    """Scan release assets for leaked host paths, personal emails, and secrets."""
+    missing: list[str] = []
+    findings = []
+    for raw_path in args.files:
+        path = Path(raw_path)
+        if not path.is_file():
+            missing.append(raw_path)
+            continue
+        findings.extend(scan_file(path))
+
+    if missing:
+        for raw_path in missing:
+            print(f"HYGIENE ERROR: file not found: {raw_path}")
+        return 2
+
+    if findings:
+        for finding in findings:
+            print(f"HYGIENE VIOLATION: {finding.path}:{finding.line} [{finding.rule}]")
+        return 1
+
+    print(f"hygiene OK ({len(args.files)} file(s) scanned)")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="engine", description="AlwaysLatest build engine")
     parser.add_argument("--cli", default=None, help="path to the patcher jar (auto-discovered in tools/ when omitted)")
@@ -524,6 +550,13 @@ def build_parser() -> argparse.ArgumentParser:
     matrix.add_argument("--in", dest="infile", default=str(DEFAULT_FRESHNESS))
     matrix.add_argument("--out", default=str(ROOT / "build_matrix.json"))
     matrix.set_defaults(func=cmd_matrix)
+
+    hygiene = sub.add_parser(
+        "check-hygiene",
+        help="scan release assets for leaked host paths, personal emails, and secret tokens",
+    )
+    hygiene.add_argument("files", nargs="+", help="files to scan")
+    hygiene.set_defaults(func=cmd_check_hygiene)
 
     return parser
 

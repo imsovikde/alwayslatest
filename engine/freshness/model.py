@@ -10,6 +10,8 @@ from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from typing import Any
 
+from ..publish.hygiene import normalize_bundle_path, sanitize_optional, sanitize_text
+
 #: The outcomes ``decide()`` can return.
 STATUS_BUILD = "BUILD"
 STATUS_UP_TO_DATE = "UP_TO_DATE"
@@ -70,7 +72,9 @@ class Bundle:
     cli_version: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
+        data = asdict(self)
+        data["path"] = normalize_bundle_path(self.path)
+        return data
 
 
 @dataclass(frozen=True)
@@ -91,8 +95,8 @@ class Ceiling:
             "versions": list(self.versions[:10]),
             "version_count": len(self.versions),
             "max_version": self.max_version,
-            "raw_excerpt": self.raw_excerpt[:2000],
-            "error": self.error,
+            "raw_excerpt": sanitize_text(self.raw_excerpt)[:2000],
+            "error": sanitize_optional(self.error),
         }
         if self.bundle is not None:
             data["bundle"] = self.bundle.to_dict()

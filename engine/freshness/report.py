@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Iterable
 
 from .model import ALL_STATUSES, FreshnessRecord
+from ..publish.hygiene import normalize_bundle_path, sanitize_optional, sanitize_text
 
 __all__ = [
     "SCHEMA",
@@ -42,7 +43,24 @@ def to_json(
     run_url: str | None = None,
     engine_version: str | None = None,
 ) -> dict:
-    rows = [record.to_dict() for record in records]
+    rows = []
+    for record in records:
+        row = record.to_dict()
+        if isinstance(row.get("notes"), list):
+            row["notes"] = [
+                sanitize_text(note) if isinstance(note, str) else note
+                for note in row["notes"]
+            ]
+        ceiling = row.get("ceiling")
+        if isinstance(ceiling, dict):
+            if isinstance(ceiling.get("raw_excerpt"), str):
+                ceiling["raw_excerpt"] = sanitize_text(ceiling["raw_excerpt"])[:2000]
+            if isinstance(ceiling.get("error"), str):
+                ceiling["error"] = sanitize_optional(ceiling["error"])
+            bundle = ceiling.get("bundle")
+            if isinstance(bundle, dict) and isinstance(bundle.get("path"), str):
+                bundle["path"] = normalize_bundle_path(bundle["path"])
+        rows.append(row)
     rows.sort(key=lambda row: (_STATUS_ORDER.get(row["status"], 9), row["app"]))
     return {
         "schema": SCHEMA,

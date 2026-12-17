@@ -501,6 +501,9 @@ jobs:
             gh release create latest --title "alwayslatest — freshness audit" \
               --notes-file out/RELEASE_NOTES.md
 
+      - name: Check release asset hygiene
+        run: python -m engine check-hygiene out/freshness.json out/RELEASE_NOTES.md
+
       - name: Upload assets
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
