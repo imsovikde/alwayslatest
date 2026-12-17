@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import {
   PackageSearch,
@@ -16,6 +16,7 @@ import { AppCard } from '../components/AppCard';
 import { FilterBar } from '../components/FilterBar';
 import { formatTimeAgo } from '../utils/dateUtils';
 import { getAppMeta } from '../utils/appMeta';
+import { useLiveAnnouncer } from '../context/LiveAnnouncerContext';
 
 const BULK_URL = 'https://raw.githubusercontent.com/imsovikde/alwayslatest/main/obtainium.json';
 
@@ -26,6 +27,13 @@ export function StorePage() {
   const [loading, setLoading] = useState(true);
   const [showObtainiumModal, setShowObtainiumModal] = useState(false);
   const [copied, setCopied] = useState(false);
+  const copiedTimerRef = useRef(null);
+  const hasAnnouncedLoadRef = useRef(false);
+  const { announce } = useLiveAnnouncer();
+
+  useEffect(() => {
+    return () => clearTimeout(copiedTimerRef.current);
+  }, []);
 
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedSource, setSelectedSource] = useState('all');
@@ -163,6 +171,23 @@ export function StorePage() {
     if (el) el.scrollIntoView({ behavior: 'smooth' });
   };
 
+  const totalCatalogCount = Object.keys(groupedApps).length;
+
+  useEffect(() => {
+    if (loading) {
+      announce('Loading app catalog…', 'polite');
+      hasAnnouncedLoadRef.current = false;
+    } else if (!hasAnnouncedLoadRef.current) {
+      hasAnnouncedLoadRef.current = true;
+      announce(
+        totalCatalogCount > 0
+          ? `App catalog loaded, ${totalCatalogCount} ${totalCatalogCount === 1 ? 'app' : 'apps'} available`
+          : 'App catalog loaded',
+        'polite'
+      );
+    }
+  }, [loading, totalCatalogCount, announce]);
+
   if (loading) {
     return (
       <div className="w-full flex items-center justify-center min-h-[50vh]">
@@ -173,8 +198,6 @@ export function StorePage() {
       </div>
     );
   }
-
-  const totalCatalogCount = Object.keys(groupedApps).length;
 
   return (
     <div className="p-3.5 sm:p-6 md:p-8 max-w-6xl mx-auto w-full fade-up space-y-6 sm:space-y-8">
@@ -375,10 +398,17 @@ export function StorePage() {
                   className="flex-1 h-10 bg-background border border-border rounded-xl px-3 text-xs font-mono focus:outline-none focus:border-foreground min-w-0"
                 />
                 <button
-                  onClick={() => {
-                    navigator.clipboard.writeText(BULK_URL);
-                    setCopied(true);
-                    setTimeout(() => setCopied(false), 2000);
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      await navigator.clipboard?.writeText(BULK_URL);
+                      setCopied(true);
+                      announce('Copied Obtainium bulk import URL to clipboard', 'polite');
+                      clearTimeout(copiedTimerRef.current);
+                      copiedTimerRef.current = setTimeout(() => setCopied(false), 2000);
+                    } catch {
+                      /* clipboard unavailable */
+                    }
                   }}
                   className="flex items-center gap-1.5 h-10 px-3.5 bg-foreground text-background rounded-xl text-xs font-semibold hover:opacity-90 active:scale-[0.98] transition-all shrink-0"
                 >

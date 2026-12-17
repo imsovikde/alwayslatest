@@ -1,12 +1,23 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Download, CheckCircle2, Clock, Smartphone, Copy, Check, Sparkles } from 'lucide-react';
 import { formatTimeAgo } from '../utils/dateUtils';
 import { getAppMeta } from '../utils/appMeta';
+import { useLiveAnnouncer } from '../context/LiveAnnouncerContext';
 
 export function AppCard({ appName, appEntries, isRecentlyUpdated, manifestUpdatedAt }) {
   const [imgError, setImgError] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
   const [copiedPkg, setCopiedPkg] = useState(false);
+  const copiedPkgTimerRef = useRef(null);
+  const copiedLinkTimerRef = useRef(null);
+  const { announce } = useLiveAnnouncer();
+
+  useEffect(() => {
+    return () => {
+      clearTimeout(copiedPkgTimerRef.current);
+      clearTimeout(copiedLinkTimerRef.current);
+    };
+  }, []);
 
   const meta = getAppMeta(appName);
   const firstEntry = appEntries[0] || {};
@@ -24,18 +35,30 @@ export function AppCard({ appName, appEntries, isRecentlyUpdated, manifestUpdate
   const versionDisplay = firstEntry.built_version || firstEntry.config_version || 'Latest';
   const hasApk = appEntries.some((e) => Boolean(e.apk));
 
-  const copyPackageName = () => {
+  const copyPackageName = async () => {
     if (!packageName) return;
-    navigator.clipboard?.writeText(packageName);
-    setCopiedPkg(true);
-    setTimeout(() => setCopiedPkg(false), 2000);
+    try {
+      await navigator.clipboard?.writeText(packageName);
+      setCopiedPkg(true);
+      announce(`Copied package name ${packageName} to clipboard`, 'polite');
+      clearTimeout(copiedPkgTimerRef.current);
+      copiedPkgTimerRef.current = setTimeout(() => setCopiedPkg(false), 2000);
+    } catch {
+      /* clipboard unavailable */
+    }
   };
 
-  const copyApkUrl = (url) => {
+  const copyApkUrl = async (url) => {
     if (!url) return;
-    navigator.clipboard?.writeText(url);
-    setCopiedLink(true);
-    setTimeout(() => setCopiedLink(false), 2000);
+    try {
+      await navigator.clipboard?.writeText(url);
+      setCopiedLink(true);
+      announce(`Copied download link for ${meta.name} to clipboard`, 'polite');
+      clearTimeout(copiedLinkTimerRef.current);
+      copiedLinkTimerRef.current = setTimeout(() => setCopiedLink(false), 2000);
+    } catch {
+      /* clipboard unavailable */
+    }
   };
 
   return (
