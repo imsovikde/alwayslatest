@@ -36,10 +36,7 @@ jobs:
       - name: Fetch the patcher
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          mkdir -p tools
-          gh release download --repo MorpheApp/morphe-cli --pattern '*all.jar' --dir tools --clobber
-          mv tools/*all.jar tools/morphe-cli.jar
+        run: bash .github/scripts/fetch-patcher.sh
       - run: pip install -r requirements.txt pytest
       - name: Live probes
         env:

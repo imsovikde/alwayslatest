@@ -27,12 +27,14 @@ import shutil
 import subprocess
 import tempfile
 from pathlib import Path
+from urllib.parse import urlparse
 
 from . import version as v
 from .model import Bundle, Ceiling
 
 __all__ = [
     "DEFAULT_BUNDLE_REPO",
+    "bundle_cache_path",
     "list_releases",
     "download_bundle",
     "run_list_versions",
@@ -111,6 +113,61 @@ def list_releases(repo: str = DEFAULT_BUNDLE_REPO, limit: int = 20) -> list[dict
     return _api_get(f"https://api.github.com/repos/{repo}/releases?per_page={limit}")
 
 
+_CONTROL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f]")
+_WINDOWS_DRIVE_RE = re.compile(r"^[A-Za-z]:")
+_UNSAFE_SLUG_RE = re.compile(r"[^A-Za-z0-9._-]+")
+
+
+def _validate_https_url(url: str) -> str:
+    if not isinstance(url, str) or not url.strip():
+        raise ValueError(f"Refusing empty or non-string URL: {url!r}")
+    parsed = urlparse(url.strip())
+    if parsed.scheme.lower() != "https" or not parsed.netloc:
+        raise ValueError(f"Refusing non-HTTPS URL: {url!r}")
+    return url.strip()
+
+
+def _sanitize_slug(value: str, label: str) -> str:
+    cleaned = _CONTROL_CHARS_RE.sub("", str(value or "")).strip()
+    cleaned = cleaned.replace("\\", "/").replace("/", "__")
+    cleaned = _UNSAFE_SLUG_RE.sub("_", cleaned).strip("._")
+    if not cleaned or cleaned in (".", "..") or all(ch == "." for ch in cleaned):
+        raise ValueError(f"Unsafe or empty {label}: {value!r}")
+    return cleaned
+
+
+def _sanitize_asset_name(asset_name: str) -> str:
+    if not isinstance(asset_name, str):
+        raise ValueError(f"Unsafe or non-string asset name: {asset_name!r}")
+    cleaned = _CONTROL_CHARS_RE.sub("", asset_name).replace("\\", "/")
+    cleaned = _WINDOWS_DRIVE_RE.sub("", cleaned).rstrip("/")
+    candidate = cleaned.split("/")[-1]
+    candidate = _WINDOWS_DRIVE_RE.sub("", candidate).strip()
+    if (
+        not candidate
+        or candidate in (".", "..")
+        or all(ch == "." for ch in candidate)
+        or "/" in candidate
+        or "\\" in candidate
+        or "\x00" in candidate
+    ):
+        raise ValueError(f"Unsafe or empty asset name: {asset_name!r}")
+    return candidate
+
+
+def bundle_cache_path(cache_dir: Path, repo: str, tag: str, asset_name: str) -> Path:
+    """Build a repository- and tag-scoped bundle cache path inside ``cache_dir``."""
+    base = Path(cache_dir).resolve()
+    repo_slug = _sanitize_slug(repo, "repository slug")
+    tag_slug = _sanitize_slug(tag, "release tag")
+    safe_asset = _sanitize_asset_name(asset_name)
+    candidate = base / repo_slug / tag_slug / safe_asset
+    resolved = candidate.resolve()
+    if not resolved.is_relative_to(base):
+        raise ValueError(f"Bundle cache path {candidate} escapes {base}")
+    return resolved
+
+
 def download_bundle(
     url: str, destination: Path, timeout: int = 120, attempts: int = 3
 ) -> tuple[Path, str]:
@@ -125,6 +182,14 @@ def download_bundle(
     import time
     import urllib.request
 
+    safe_url = _validate_https_url(url)
+
+    class _HttpsOnlyRedirectHandler(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, req, fp, code, msg, headers, newurl):
+            _validate_https_url(newurl)
+            return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+    opener = urllib.request.build_opener(_HttpsOnlyRedirectHandler)
     destination.parent.mkdir(parents=True, exist_ok=True)
     headers = {"User-Agent": "alwayslatest"}
     token = _gh_token()
@@ -136,8 +201,11 @@ def download_bundle(
         partial = destination.with_name(f"{destination.name}.part{attempt}")
         digest = hashlib.sha256()
         try:
-            request = urllib.request.Request(url, headers=headers)
-            with urllib.request.urlopen(request, timeout=timeout) as response, partial.open("wb") as handle:
+            request = urllib.request.Request(safe_url, headers=headers)
+            with opener.open(request, timeout=timeout) as response, partial.open("wb") as handle:
+                final_url = response.geturl() if hasattr(response, "geturl") else safe_url
+                if final_url:
+                    _validate_https_url(final_url)
                 while True:
                     chunk = response.read(1 << 20)
                     if not chunk:
@@ -148,6 +216,9 @@ def download_bundle(
                 raise IOError("empty body")
             partial.replace(destination)
             return destination, digest.hexdigest()
+        except ValueError:
+            partial.unlink(missing_ok=True)
+            raise
         except Exception as exc:  # transient read error, timeout, or disk
             last = exc
             partial.unlink(missing_ok=True)
@@ -443,8 +514,8 @@ def resolve_ceiling(
         if not asset:
             errors.append(f"{tag}: no .mpp asset")
             continue
-        path = cache_dir / asset["name"]
         try:
+            path = bundle_cache_path(cache_dir, repo, tag, asset["name"])
             if not path.exists() or path.stat().st_size != asset.get("size", -1):
                 path, sha = download_bundle(asset["browser_download_url"], path)
             else:

@@ -1,0 +1,22 @@
+{
+  "tools": {
+    "morphe-cli": {
+      "repo": "MorpheApp/morphe-cli",
+      "tag": "v2.7.0",
+      "asset": "morphe-desktop-2.7.0-all.jar",
+      "sha256": "7d6a28a58bd772f80646f6c4aa3bf5fae7836ded0702705750a5bd5d6144b583"
+    },
+    "apkeditor": {
+      "repo": "REAndroid/APKEditor",
+      "tag": "V1.4.9",
+      "asset": "APKEditor-1.4.9.jar",
+      "sha256": "a9cd40df818845456be6d696de6110c89edf4b0a0580cb83438ed6b25a366e67"
+    },
+    "revanced-cli": {
+      "repo": "revanced/revanced-cli",
+      "tag": "v6.0.0",
+      "asset": "revanced-cli-6.0.0-all.jar",
+      "sha256": "c25549bc17d59d2eb94fa5f86e60e9b77a02772ca88f7050f8f1276f923a9958"
+    }
+  }
+}
