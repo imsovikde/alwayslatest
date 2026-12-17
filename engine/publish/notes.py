@@ -18,6 +18,8 @@ from __future__ import annotations
 
 from typing import Iterable
 
+from .assets import asset_identity, canonical_name
+
 __all__ = ["render_release_notes", "TITLE"]
 
 TITLE = "alwayslatest"
@@ -82,7 +84,15 @@ def render_release_notes(
         app = item.get("app")
         if app and app not in by_app:
             by_app[app] = item
-    attached_names = {item.get("name") for item in by_app.values()}
+    attached_names = {
+        name for item in by_app.values() if (name := item.get("name"))
+    }
+    attached_canonical = {canonical_name(name) for name in attached_names}
+    attached_ids = {
+        identity
+        for name in attached_names
+        if (identity := asset_identity(name)) is not None
+    }
 
     built = [a for a in apps if a["status"] == "BUILD"]
     gaps = [a for a in apps if a["status"] == "PATCH_GAP"]
@@ -90,11 +100,20 @@ def render_release_notes(
     broken = [a for a in apps if a["status"] in ("FAILED", "REGRESSION")]
     known = {a["app"] for a in apps}
 
-    held = [
-        item
-        for item in (existing or [])
-        if item.get("name") and item["name"] not in attached_names
-    ]
+    def _is_held(item: dict) -> bool:
+        name = item.get("name")
+        if not name:
+            return False
+        if name in attached_names:
+            return False
+        if canonical_name(name) in attached_canonical:
+            return False
+        identity = asset_identity(name)
+        if identity is not None and identity in attached_ids:
+            return False
+        return True
+
+    held = [item for item in (existing or []) if _is_held(item)]
 
     lines: list[str] = []
     lines.append(f"# {TITLE} - {generated}")
