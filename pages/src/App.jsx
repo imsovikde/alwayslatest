@@ -6,6 +6,7 @@ import { StorePage } from './pages/StorePage';
 import { LogsPage } from './pages/LogsPage';
 import { InfoPage } from './pages/InfoPage';
 import { RequestPage } from './pages/RequestPage';
+import { LiveAnnouncerProvider } from './context/LiveAnnouncerContext';
 
 function App() {
   const [activeTab, setActiveTab] = useState('store');
@@ -29,7 +30,8 @@ function App() {
   const toggleTheme = () => setTheme((t) => (t === 'dark' ? 'light' : 'dark'));
 
   return (
-    <div className="flex h-[100dvh] w-full bg-background text-foreground overflow-hidden font-sans">
+    <LiveAnnouncerProvider>
+      <div className="flex h-[100dvh] w-full bg-background text-foreground overflow-hidden font-sans">
       {/* Desktop sidebar */}
       <Sidebar
         activeTab={activeTab}
@@ -79,7 +81,8 @@ function App() {
 
       {/* Mobile bottom navigation */}
       <MobileNav activeTab={activeTab} setActiveTab={setActiveTab} />
-    </div>
+      </div>
+    </LiveAnnouncerProvider>
   );
 }
 

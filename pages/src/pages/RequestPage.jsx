@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BadgeCheck,
+  Check,
   ChevronDown,
   Clock,
   CircleCheck,
@@ -19,6 +20,7 @@ import {
 } from 'lucide-react';
 import { ChangelogViewer } from '../components/ChangelogViewer';
 import { formatTimeAgo } from '../utils/dateUtils';
+import { useLiveAnnouncer } from '../context/LiveAnnouncerContext';
 import {
   APP_RE,
   DEFAULT_ARCH,
@@ -142,6 +144,7 @@ export function RequestPage({ onOpenStore }) {
   const [poll, setPoll] = useState({ checkedAt: 0, rateLimited: false, error: false });
   const [details, setDetails] = useState({});
   const [notice, setNotice] = useState(null);
+  const [copiedIssueLink, setCopiedIssueLink] = useState(false);
   const [refreshNonce, setRefreshNonce] = useState(0);
 
   const requestsRef = useRef(requests);
@@ -150,6 +153,23 @@ export function RequestPage({ onOpenStore }) {
   const appInputRef = useRef(null);
   const pkgInputRef = useRef(null);
   const repoInputRef = useRef(null);
+  const copiedIssueLinkTimerRef = useRef(null);
+  const prevRateLimitedRef = useRef(false);
+  const { announce } = useLiveAnnouncer();
+
+  useEffect(() => {
+    return () => clearTimeout(copiedIssueLinkTimerRef.current);
+  }, []);
+
+  useEffect(() => {
+    if (poll.rateLimited && !prevRateLimitedRef.current) {
+      announce(
+        'GitHub is rate limiting this browser, so status updates are paused. Open a request issue to follow it live there.',
+        'assertive'
+      );
+    }
+    prevRateLimitedRef.current = poll.rateLimited;
+  }, [poll.rateLimited, announce]);
 
   useEffect(() => {
     requestsRef.current = requests;
@@ -291,6 +311,7 @@ export function RequestPage({ onOpenStore }) {
   const submit = () => {
     setTouched(true);
     if (!valid) {
+      announce('Please correct the highlighted fields above before submitting.', 'assertive');
       if (errors.app) {
         appInputRef.current?.focus();
         appInputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -335,12 +356,19 @@ export function RequestPage({ onOpenStore }) {
       popupBlocked = true;
     }
 
+    setCopiedIssueLink(false);
     setNotice({
       code: payload.code,
       issueUrl: issue.url,
       app: slug,
       popupBlocked,
     });
+    announce(
+      popupBlocked
+        ? `Issue prepared for ${slug}, request code ${payload.code}. Your browser blocked opening a new tab automatically. Open the GitHub issue link to confirm.`
+        : `Issue prepared for ${slug}, request code ${payload.code}. Finish submitting the request on GitHub.`,
+      'polite'
+    );
   };
 
   const toggleDetails = async (code) => {
@@ -691,14 +719,22 @@ export function RequestPage({ onOpenStore }) {
                 </button>
                 <button
                   type="button"
-                  onClick={() => {
-                    navigator.clipboard?.writeText(notice.issueUrl);
-                    alert('GitHub issue link copied to clipboard!');
+                  onClick={async () => {
+                    if (!notice?.issueUrl) return;
+                    try {
+                      await navigator.clipboard?.writeText(notice.issueUrl);
+                      setCopiedIssueLink(true);
+                      announce('GitHub issue link copied to clipboard', 'polite');
+                      clearTimeout(copiedIssueLinkTimerRef.current);
+                      copiedIssueLinkTimerRef.current = setTimeout(() => setCopiedIssueLink(false), 2000);
+                    } catch {
+                      /* clipboard unavailable */
+                    }
                   }}
                   className={secondaryButton}
                 >
-                  <ClipboardList size={13} />
-                  Copy link
+                  {copiedIssueLink ? <Check size={13} /> : <ClipboardList size={13} />}
+                  {copiedIssueLink ? 'Copied' : 'Copy link'}
                 </button>
               </div>
             </div>
@@ -708,6 +744,7 @@ export function RequestPage({ onOpenStore }) {
                 type="button"
                 onClick={() => {
                   setNotice(null);
+                  setCopiedIssueLink(false);
                   setApp('');
                   setPkg('');
                   setTouched(false);

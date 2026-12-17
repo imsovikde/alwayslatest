@@ -1,5 +1,6 @@
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
 import { Search, X, ChevronDown } from 'lucide-react';
+import { useLiveAnnouncer } from '../context/LiveAnnouncerContext';
 
 export function FilterBar({
   searchQuery,
@@ -32,6 +33,34 @@ export function FilterBar({
   };
 
   const hasFilters = searchQuery || selectedSource !== 'all';
+  const { announce } = useLiveAnnouncer();
+  const prevStateRef = useRef({ searchQuery, selectedSource, totalResults });
+
+  useEffect(() => {
+    if (
+      prevStateRef.current.searchQuery === searchQuery &&
+      prevStateRef.current.selectedSource === selectedSource &&
+      prevStateRef.current.totalResults === totalResults
+    ) {
+      return;
+    }
+
+    const timer = setTimeout(() => {
+      prevStateRef.current = { searchQuery, selectedSource, totalResults };
+      if (totalResults === 0) {
+        announce('No matching apps found', 'polite');
+      } else if (hasFilters) {
+        announce(
+          `${totalResults} ${totalResults === 1 ? 'app' : 'apps'} matching filters`,
+          'polite'
+        );
+      } else {
+        announce(`Showing ${totalResults} ${totalResults === 1 ? 'app' : 'apps'}`, 'polite');
+      }
+    }, 450);
+
+    return () => clearTimeout(timer);
+  }, [searchQuery, selectedSource, totalResults, hasFilters, announce]);
 
   const selectClass =
     'w-full sm:w-auto appearance-none h-10 pl-3 pr-8 bg-background border border-border rounded-lg text-[13px] font-medium focus:outline-none focus:border-foreground cursor-pointer transition-colors';

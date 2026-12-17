@@ -1,10 +1,11 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   Search, X, ChevronDown, CheckCircle2, XCircle, Download,
   Plus, Minus, Zap, ExternalLink, Calendar, Package, Globe
 } from 'lucide-react';
 import { ChangelogViewer } from '../components/ChangelogViewer';
 import { formatTimeAgo } from '../utils/dateUtils';
+import { useLiveAnnouncer } from '../context/LiveAnnouncerContext';
 
 const DL_LABELS = {
   download_direct: 'Manual link',
@@ -58,6 +59,9 @@ export function LogsPage() {
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
   const [expanded, setExpanded] = useState({});
+  const hasAnnouncedLoadRef = useRef(false);
+  const prevFilterRef = useRef({ searchQuery: '', statusFilter: 'all' });
+  const { announce } = useLiveAnnouncer();
 
   useEffect(() => {
     Promise.allSettled([
@@ -105,6 +109,48 @@ export function LogsPage() {
   }, [reports]);
 
   const toggle = (idx) => setExpanded(prev => ({ ...prev, [idx]: !prev[idx] }));
+
+  useEffect(() => {
+    if (loading) {
+      announce('Loading build logs…', 'polite');
+      hasAnnouncedLoadRef.current = false;
+    } else if (!hasAnnouncedLoadRef.current) {
+      hasAnnouncedLoadRef.current = true;
+      announce(
+        counts.total > 0
+          ? `Build logs loaded, ${counts.total} ${counts.total === 1 ? 'build' : 'builds'} available`
+          : 'Build logs loaded',
+        'polite'
+      );
+    }
+  }, [loading, counts.total, announce]);
+
+  useEffect(() => {
+    if (loading) return;
+    if (
+      prevFilterRef.current.searchQuery === searchQuery &&
+      prevFilterRef.current.statusFilter === statusFilter
+    ) {
+      return;
+    }
+
+    const timer = setTimeout(() => {
+      prevFilterRef.current = { searchQuery, statusFilter };
+      const hasFilters = Boolean(searchQuery) || statusFilter !== 'all';
+      if (rows.length === 0) {
+        announce('No matching builds', 'polite');
+      } else if (hasFilters) {
+        announce(
+          `${rows.length} matching ${rows.length === 1 ? 'build' : 'builds'}`,
+          'polite'
+        );
+      } else {
+        announce(`Showing ${rows.length} ${rows.length === 1 ? 'build' : 'builds'}`, 'polite');
+      }
+    }, 450);
+
+    return () => clearTimeout(timer);
+  }, [loading, searchQuery, statusFilter, rows.length, announce]);
 
   if (loading) {
     return (
