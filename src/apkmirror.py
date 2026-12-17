@@ -5,6 +5,7 @@ import time
 from bs4 import BeautifulSoup
 from urllib.parse import quote
 from curl_cffi import requests as cffi_requests
+from engine.http_retry import compute_backoff, get_header_ci
 from src import utils
 
 base_url = "https://www.apkmirror.com"
@@ -148,6 +149,9 @@ def _cf_get(url, use_cache=True, **kwargs):
     kwargs.setdefault("timeout", 25)
     profiles = _ordered_profiles()
 
+    server_error_retries = 0
+    max_server_error_retries = 2
+
     for attempt, profile in enumerate(profiles):
         if attempt > 0:
             time.sleep(1.0 + attempt * 0.5)
@@ -180,11 +184,31 @@ def _cf_get(url, use_cache=True, **kwargs):
             continue  # Try next profile
 
         if response.status_code == 429:
-            logging.warning(f"APKMirror [{profile}]: HTTP 429 rate limit received, backing off 2.5s...")
-            time.sleep(2.5)
+            retry_after = get_header_ci(getattr(response, "headers", None), "Retry-After")
+            delay = compute_backoff(attempt + 1, base_delay=1.0, max_delay=30.0, retry_after=retry_after)
+            logging.warning(f"APKMirror [{profile}]: HTTP 429 rate limit received, backing off {delay:.2f}s...")
+            time.sleep(delay)
             continue
 
-        # Non-challenge response (404, 5xx, etc.) — return immediately
+        if 500 <= response.status_code <= 599:
+            if server_error_retries < max_server_error_retries:
+                server_error_retries += 1
+                retry_after = get_header_ci(getattr(response, "headers", None), "Retry-After")
+                delay = compute_backoff(
+                    server_error_retries,
+                    base_delay=1.0,
+                    max_delay=30.0,
+                    retry_after=retry_after,
+                )
+                logging.warning(
+                    f"APKMirror [{profile}]: HTTP {response.status_code} received, "
+                    f"retrying in {delay:.2f}s ({server_error_retries}/{max_server_error_retries})..."
+                )
+                time.sleep(delay)
+                continue
+            return response
+
+        # Non-challenge response (404, etc.) — return immediately
         return response
 
     # All profiles exhausted for this URL — initiate temporary cooldown

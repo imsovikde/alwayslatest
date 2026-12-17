@@ -89,14 +89,20 @@ def _api_get(url: str, timeout: int = 30) -> dict:
     import urllib.error
     import urllib.request
 
+    from ..http_retry import retry_urlopen
+
     headers = {"Accept": "application/vnd.github+json", "User-Agent": "alwayslatest"}
     token = _gh_token()
     if token:
         headers["Authorization"] = f"Bearer {token}"
     request = urllib.request.Request(url, headers=headers)
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
-            return json.loads(response.read().decode("utf-8"))
+        _, _, body = retry_urlopen(
+            request,
+            timeout=timeout,
+            retry_on_github_ratelimit=True,
+        )
+        return json.loads(body.decode("utf-8"))
     except urllib.error.HTTPError as exc:
         detail = ""
         try:

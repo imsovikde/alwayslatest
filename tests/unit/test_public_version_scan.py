@@ -84,3 +84,62 @@ def test_play_page_versions_exclude_ratings_and_android_level() -> None:
 
 def test_play_page_without_a_version_yields_nothing() -> None:
     assert pv.versions_from_play_html('"4.5","4.6","7.0"') == ()
+
+
+def test_apkpure_filter_excludes_tv_wear_watch_and_prerelease() -> None:
+    body = _fn_payload(
+        "YouTube_for_Android_TV_v5.12.0_apkpure.com.apk",
+        "YouTube_TV_v22.0.0_apkpure.com.apk",
+        "Google_Maps_Wear_OS_v27.0.0_apkpure.com.apk",
+        "Spotify_Watch_v9.9.0_apkpure.com.apk",
+        "Instagram_v458.0.0.0.10-beta_apkpure.com.apk",
+        "Discord_v358.0 - Alpha_apkpure.com.xapk",
+        "Chrome_Canary_v135.0.0_apkpure.com.apk",
+        "Firefox_Nightly_v135.0.0_apkpure.com.apk",
+        "Pinterest_v14.47.0_apkpure.com.apk",
+        "Discord_v357.17 - Stable_apkpure.com.xapk",
+    )
+    assert set(pv.versions_from_apkpure(body)) == {"14.47.0", "357.17"}
+
+
+def test_default_sources_includes_third_probe_and_preserves_max_semantics(monkeypatch) -> None:
+    from engine.freshness.model import SourceProbe
+
+    assert len(pv.DEFAULT_SOURCES) == 3
+    assert "apkpure_api" in pv.DEFAULT_SOURCES
+    assert "playstore_html" in pv.DEFAULT_SOURCES
+    assert "aptoide_api" in pv.DEFAULT_SOURCES
+
+    # Scenario 1: playstore_html fails and apkpure_api lags, third source resolves newest
+    monkeypatch.setitem(
+        pv._RESOLVERS,
+        "apkpure_api",
+        lambda pkg, timeout=45: SourceProbe(name="apkpure_api", url="https://apkpure", status=200, version="14.25.0"),
+    )
+    monkeypatch.setitem(
+        pv._RESOLVERS,
+        "playstore_html",
+        lambda pkg, timeout=45: SourceProbe(name="playstore_html", url="https://play", status=200, error="client-rendered"),
+    )
+    monkeypatch.setitem(
+        pv._RESOLVERS,
+        "aptoide_api",
+        lambda pkg, timeout=45: SourceProbe(name="aptoide_api", url="https://aptoide", status=200, version="14.47.0"),
+    )
+    probe = pv.resolve_public("com.pinterest")
+    assert probe.version == "14.47.0"
+    assert len(probe.sources) == 3
+    assert probe.agreement == 1
+    assert probe.conflict is True
+
+    # Scenario 2: apkpure_api misses, third source still resolves
+    monkeypatch.setitem(
+        pv._RESOLVERS,
+        "apkpure_api",
+        lambda pkg, timeout=45: SourceProbe(name="apkpure_api", url="https://apkpure", status=404, error="not found"),
+    )
+    probe2 = pv.resolve_public("com.jndapp.minimal.widgets")
+    assert probe2.version == "14.47.0"
+    assert len(probe2.sources) == 3
+    assert probe2.agreement == 1
+    assert probe2.conflict is False

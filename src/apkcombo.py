@@ -29,6 +29,7 @@ from urllib.parse import quote, unquote
 
 from bs4 import BeautifulSoup
 from curl_cffi import requests as cffi_requests
+from engine.http_retry import retry_http
 
 _BASE = "https://apkcombo.com"
 
@@ -56,7 +57,7 @@ def _get(url: str, **kwargs) -> cffi_requests.Response:
     time.sleep(0.5)
     kwargs.setdefault("timeout", 8)
     try:
-        return _session().get(url, **kwargs)
+        return retry_http(lambda: _session().get(url, **kwargs))
     except Exception as e:
         err_msg = str(e).lower()
         if "timed out" in err_msg or "connection" in err_msg or "couldn't connect" in err_msg:
