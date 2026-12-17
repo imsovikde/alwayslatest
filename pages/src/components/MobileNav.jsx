@@ -1,19 +1,20 @@
 import React from 'react';
 import { LayoutGrid, ScrollText, Info, PackagePlus } from 'lucide-react';
+import { TABS } from '../utils/tabs';
+
+const TAB_ICONS = {
+  store: LayoutGrid,
+  request: PackagePlus,
+  logs: ScrollText,
+  info: Info,
+};
 
 export function MobileNav({ activeTab, setActiveTab }) {
-  const tabs = [
-    { id: 'store', label: 'Store', icon: LayoutGrid },
-    { id: 'request', label: 'Request', icon: PackagePlus },
-    { id: 'logs', label: 'Logs', icon: ScrollText },
-    { id: 'info', label: 'Info', icon: Info },
-  ];
-
   return (
     <nav className="md:hidden fixed bottom-0 left-0 right-0 bg-background border-t border-border z-50">
       <div className="grid grid-cols-4 px-2 pb-[env(safe-area-inset-bottom)]">
-        {tabs.map((tab) => {
-          const Icon = tab.icon;
+        {TABS.map((tab) => {
+          const Icon = TAB_ICONS[tab.id];
           const isActive = activeTab === tab.id;
           return (
             <button
@@ -36,7 +37,7 @@ export function MobileNav({ activeTab, setActiveTab }) {
                   isActive ? 'text-foreground font-semibold' : 'font-medium'
                 }`}
               >
-                {tab.label}
+                {tab.mobileLabel}
               </span>
             </button>
           );
