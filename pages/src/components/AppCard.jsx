@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Download, CheckCircle2, Clock, Smartphone, Copy, Check, Sparkles } from 'lucide-react';
 import { formatTimeAgo } from '../utils/dateUtils';
 import { getAppMeta } from '../utils/appMeta';
+import { IconAction } from './IconAction';
 
 export function AppCard({ appName, appEntries, isRecentlyUpdated, manifestUpdatedAt }) {
   const [imgError, setImgError] = useState(false);
@@ -153,27 +154,26 @@ export function AppCard({ appName, appEntries, isRecentlyUpdated, manifestUpdate
                   </a>
 
                   {obtainiumUrl && (
-                    <a
+                    <IconAction
                       href={obtainiumUrl}
                       title="Add to Obtainium (1-click auto-updater)"
                       target="_blank"
                       rel="noopener noreferrer"
+                      icon={<Smartphone size={13} className="shrink-0" />}
+                      label="Obtainium"
+                      srSuffix={` for ${appName}`}
+                      responsive
                       className="h-10 sm:h-9 px-2.5 sm:px-3 flex items-center gap-1.5 bg-background text-foreground border border-border rounded-xl text-[12px] font-semibold hover:bg-muted active:scale-[0.98] transition-all shrink-0 shadow-xs"
-                    >
-                      <Smartphone size={13} className="shrink-0" />
-                      <span className="hidden sm:inline">Obtainium</span>
-                    </a>
+                    />
                   )}
 
-                  <button
-                    type="button"
+                  <IconAction
                     onClick={() => copyApkUrl(apkUrl)}
                     title="Copy direct APK link"
+                    icon={copiedLink ? <Check size={13} className="text-foreground" /> : <Copy size={13} />}
+                    label={`Copy direct download link for ${appName}`}
                     className="h-10 sm:h-9 w-9 flex items-center justify-center bg-background text-muted-foreground hover:text-foreground border border-border rounded-xl hover:bg-muted active:scale-[0.98] transition-all shrink-0"
-                    aria-label="Copy direct download link"
-                  >
-                    {copiedLink ? <Check size={13} className="text-foreground" /> : <Copy size={13} />}
-                  </button>
+                  />
                 </div>
               </div>
             );

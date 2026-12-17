@@ -18,6 +18,7 @@ import {
   TriangleAlert,
 } from 'lucide-react';
 import { ChangelogViewer } from '../components/ChangelogViewer';
+import { IconAction } from '../components/IconAction';
 import { formatTimeAgo } from '../utils/dateUtils';
 import {
   APP_RE,
@@ -874,14 +875,13 @@ export function RequestPage({ onOpenStore }) {
                       <ClipboardList size={13} />
                       {detail?.open ? 'Hide details' : 'Details'}
                     </button>
-                    <button
-                      type="button"
+                    <IconAction
                       onClick={() => dropRequest(item.code)}
                       className={secondaryButton}
                       title="Remove from this browser"
-                    >
-                      <Trash2 size={13} />
-                    </button>
+                      icon={<Trash2 size={13} />}
+                      label={`Remove ${item.app} request from this browser`}
+                    />
                   </div>
                 </div>
               </div>
