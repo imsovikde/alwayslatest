@@ -63,6 +63,7 @@ def main() -> int:
         '<meta name="viewport" content="width=device-width, initial-scale=1">',
         "</head>",
         "<body>",
+        "<main>",
         "<h1>Morphe Builds — APK Downloads</h1>",
         "<p>Machine-readable catalog for update trackers. One link per published APK.</p>",
     ]
@@ -78,7 +79,7 @@ def main() -> int:
             f'<span class="version">{html.escape(r["version"])}</span>'
             f"</section>"
         )
-    parts += ["</body>", "</html>", ""]
+    parts += ["</main>", "</body>", "</html>", ""]
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text("\n".join(parts), encoding="utf-8", newline="\n")

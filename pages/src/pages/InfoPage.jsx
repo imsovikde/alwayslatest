@@ -1,5 +1,6 @@
 import React from 'react';
 import { GitBranch, Smartphone, RefreshCw, FileJson, ExternalLink } from 'lucide-react';
+import { PageHeader } from '../components/PageHeader';
 
 const PIPELINE_STEPS = [
   { title: 'Check', text: 'Upstream patch releases and app versions are compared against the manifest every day.' },
@@ -11,15 +12,13 @@ const PIPELINE_STEPS = [
 export function InfoPage() {
   return (
     <div className="p-4 sm:p-6 md:p-8 max-w-3xl mx-auto w-full fade-up space-y-5">
-      <div className="pb-5 border-b border-border">
-        <h2 className="text-2xl sm:text-3xl font-bold tracking-tight">Info</h2>
-        <p className="text-muted-foreground text-[13px] sm:text-sm mt-1">
-          Automated patched Android builds for non-rooted devices.
-        </p>
-      </div>
+      <PageHeader
+        title="Info"
+        subtitle="Automated patched Android builds for non-rooted devices."
+      />
 
       <section className="bg-card rounded-xl border border-border p-5">
-        <h3 className="text-[15px] font-bold mb-3">How it works</h3>
+        <h2 className="text-[15px] font-bold mb-3">How it works</h2>
         <ol className="space-y-3">
           {PIPELINE_STEPS.map((s, i) => (
             <li key={s.title} className="flex gap-3">
@@ -36,10 +35,10 @@ export function InfoPage() {
       </section>
 
       <section className="bg-card rounded-xl border border-border p-5">
-        <h3 className="text-[15px] font-bold mb-1 flex items-center gap-2">
+        <h2 className="text-[15px] font-bold mb-1 flex items-center gap-2">
           <Smartphone size={15} />
           Auto-update with Obtainium
-        </h3>
+        </h2>
         <p className="text-[13px] text-muted-foreground mb-3">
           Import the catalog once — every app then updates itself from new releases.
         </p>
@@ -49,10 +48,10 @@ export function InfoPage() {
       </section>
 
       <section className="bg-card rounded-xl border border-border p-5">
-        <h3 className="text-[15px] font-bold mb-3 flex items-center gap-2">
+        <h2 className="text-[15px] font-bold mb-3 flex items-center gap-2">
           <FileJson size={15} />
           Data files
-        </h3>
+        </h2>
         <div className="space-y-2 text-[13px]">
           {[
             { f: 'manifest.json', d: 'Every published build: versions, patch tags, changelogs.' },
@@ -70,7 +69,7 @@ export function InfoPage() {
       </section>
 
       <section className="bg-card rounded-xl border border-border p-5">
-        <h3 className="text-[15px] font-bold mb-3">Links</h3>
+        <h2 className="text-[15px] font-bold mb-3">Links</h2>
         <div className="flex flex-col gap-1">
           {[
             { icon: <GitBranch size={15} />, label: 'GitHub repository', href: 'https://github.com/imsovikde/alwayslatest' },

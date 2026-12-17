@@ -14,6 +14,7 @@ import {
 import { PatchChangelogsSection } from '../components/PatchChangelogsSection';
 import { AppCard } from '../components/AppCard';
 import { FilterBar } from '../components/FilterBar';
+import { PageHeader } from '../components/PageHeader';
 import { formatTimeAgo } from '../utils/dateUtils';
 import { getAppMeta } from '../utils/appMeta';
 
@@ -163,12 +164,23 @@ export function StorePage() {
     if (el) el.scrollIntoView({ behavior: 'smooth' });
   };
 
+  const storeSubtitle =
+    'Ready-to-install custom patched Android APKs for non-rooted devices. Rebuilt continuously with the latest community patches.';
+
   if (loading) {
     return (
-      <div className="w-full flex items-center justify-center min-h-[50vh]">
-        <div className="flex flex-col items-center gap-3 fade-up">
-          <div className="w-7 h-7 rounded-full border-2 border-border border-t-foreground animate-spin" />
-          <p className="text-muted-foreground text-xs font-medium">Loading app catalog…</p>
+      <div className="p-3.5 sm:p-6 md:p-8 max-w-6xl mx-auto w-full fade-up space-y-6 sm:space-y-8">
+        <PageHeader
+          title="App Store"
+          subtitle={storeSubtitle}
+          titleClassName="text-2xl sm:text-3xl font-extrabold tracking-tight"
+          subtitleClassName="text-muted-foreground text-xs sm:text-sm max-w-lg"
+        />
+        <div className="w-full flex items-center justify-center min-h-[50vh]">
+          <div className="flex flex-col items-center gap-3 fade-up">
+            <div className="w-7 h-7 rounded-full border-2 border-border border-t-foreground animate-spin" />
+            <p className="text-muted-foreground text-xs font-medium">Loading app catalog…</p>
+          </div>
         </div>
       </div>
     );
@@ -179,42 +191,41 @@ export function StorePage() {
   return (
     <div className="p-3.5 sm:p-6 md:p-8 max-w-6xl mx-auto w-full fade-up space-y-6 sm:space-y-8">
       {/* Header Banner */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5 border-b border-border">
-        <div>
-          <div className="flex items-center gap-2 mb-1">
-            <h2 className="text-2xl sm:text-3xl font-extrabold tracking-tight">App Store</h2>
-            <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-muted text-foreground border border-border">
-              {totalCatalogCount} apps
-            </span>
-          </div>
-          <p className="text-muted-foreground text-xs sm:text-sm max-w-lg">
-            Ready-to-install custom patched Android APKs for non-rooted devices. Rebuilt continuously with the latest community patches.
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2 flex-wrap">
-          <button
-            onClick={() => setShowObtainiumModal(true)}
-            className="flex items-center gap-1.5 h-9 px-3.5 rounded-xl border border-border text-xs sm:text-[13px] font-semibold bg-card hover:bg-muted active:scale-[0.98] transition-all shadow-xs"
-          >
-            <Smartphone size={14} className="text-foreground" />
-            <span>Obtainium setup</span>
-          </button>
-          <a
-            href={`${import.meta.env.BASE_URL}downloads.html`}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="flex items-center gap-1.5 h-9 px-3 rounded-xl border border-border text-xs sm:text-[13px] font-medium bg-card hover:bg-muted text-muted-foreground hover:text-foreground transition-all shadow-xs"
-          >
-            <Download size={13} />
-            <span className="hidden sm:inline">All downloads</span>
-          </a>
-          <div className="flex items-center gap-1.5 h-9 px-3 rounded-xl border border-border text-xs text-muted-foreground bg-muted/20">
-            <Clock size={12} />
-            <span>{formatTimeAgo(manifest?.updated_at)}</span>
-          </div>
-        </div>
-      </div>
+      <PageHeader
+        title="App Store"
+        badge={
+          <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-muted text-foreground border border-border">
+            {totalCatalogCount} apps
+          </span>
+        }
+        subtitle={storeSubtitle}
+        titleClassName="text-2xl sm:text-3xl font-extrabold tracking-tight"
+        subtitleClassName="text-muted-foreground text-xs sm:text-sm max-w-lg"
+        actions={
+          <>
+            <button
+              onClick={() => setShowObtainiumModal(true)}
+              className="flex items-center gap-1.5 h-9 px-3.5 rounded-xl border border-border text-xs sm:text-[13px] font-semibold bg-card hover:bg-muted active:scale-[0.98] transition-all shadow-xs"
+            >
+              <Smartphone size={14} className="text-foreground" />
+              <span>Obtainium setup</span>
+            </button>
+            <a
+              href={`${import.meta.env.BASE_URL}downloads.html`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="flex items-center gap-1.5 h-9 px-3 rounded-xl border border-border text-xs sm:text-[13px] font-medium bg-card hover:bg-muted text-muted-foreground hover:text-foreground transition-all shadow-xs"
+            >
+              <Download size={13} />
+              <span className="hidden sm:inline">All downloads</span>
+            </a>
+            <div className="flex items-center gap-1.5 h-9 px-3 rounded-xl border border-border text-xs text-muted-foreground bg-muted/20">
+              <Clock size={12} />
+              <span>{formatTimeAgo(manifest?.updated_at)}</span>
+            </div>
+          </>
+        }
+      />
 
       {/* Upstream Patch Changelogs */}
       <PatchChangelogsSection
@@ -268,7 +279,7 @@ export function StorePage() {
         <section className="space-y-3">
           <div className="flex items-center gap-2">
             <Flame size={16} className="text-foreground" />
-            <h3 className="text-sm sm:text-base font-bold">Recently updated</h3>
+            <h2 className="text-sm sm:text-base font-bold">Recently updated</h2>
             <span className="px-2 py-0.5 rounded-full bg-muted text-muted-foreground text-[11px] font-semibold border border-border">
               {recentlyUpdatedApps.length}
             </span>
@@ -292,9 +303,9 @@ export function StorePage() {
       <section className="space-y-3">
         <div className="flex items-center gap-2">
           <Layers size={16} className="text-muted-foreground" />
-          <h3 className="text-sm sm:text-base font-bold">
+          <h2 className="text-sm sm:text-base font-bold">
             {recentlyUpdatedApps.length > 0 ? 'All other apps' : 'All apps'}
-          </h3>
+          </h2>
           <span className="px-2 py-0.5 rounded-full bg-muted text-muted-foreground text-[11px] font-semibold border border-border">
             {otherApps.length}
           </span>
@@ -303,7 +314,7 @@ export function StorePage() {
         {otherApps.length === 0 && recentlyUpdatedApps.length === 0 ? (
           <div className="text-center p-8 sm:p-12 border border-dashed border-border rounded-2xl bg-card">
             <PackageSearch size={32} className="mx-auto mb-2.5 text-muted-foreground" />
-            <h4 className="text-sm font-semibold mb-1">No matching apps found</h4>
+            <h3 className="text-sm font-semibold mb-1">No matching apps found</h3>
             <p className="text-muted-foreground text-xs mb-3">Try adjusting your search terms or category filter.</p>
             <button
               onClick={() => {
@@ -357,7 +368,7 @@ export function StorePage() {
                 <Smartphone size={20} className="text-foreground" />
               </div>
               <div>
-                <h3 className="text-base font-bold">Obtainium auto-updates</h3>
+                <h2 className="text-base font-bold">Obtainium auto-updates</h2>
                 <p className="text-xs text-muted-foreground">Auto-update every APK seamlessly in the background</p>
               </div>
             </div>
