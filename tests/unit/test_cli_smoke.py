@@ -405,3 +405,274 @@ def test_strict_still_fails_a_manual_audit_on_the_same_rows(monkeypatch, tmp_pat
          "--out", str(out), "--force", "--strict"]
     )
     assert code == 1, "--strict is the opt-in audit gate"
+
+
+def test_freshness_existing_assets_drops_deleted_apk_floor(monkeypatch, tmp_path) -> None:
+    """Deleting a broken APK from the release clears its stale floor without editing freshness.json."""
+    from engine.freshness import to_json
+
+    prior_payload = to_json(
+        [
+            fm.FreshnessRecord(
+                app="spotify",
+                package="com.spotify.music",
+                arch="arm64-v8a",
+                status=fm.STATUS_BUILD,
+                public={"version": "9.2.8.2987"},
+                ceiling={"max_version": "9.2.8.2987"},
+                target="9.2.8.2987",
+                built_version="9.2.8.2987",
+            ),
+            fm.FreshnessRecord(
+                app="youtube",
+                package="com.google.android.youtube",
+                arch="universal",
+                status=fm.STATUS_BUILD,
+                public={"version": "21.35.448"},
+                ceiling={"max_version": "21.35.448"},
+                target="21.35.448",
+                built_version="21.35.448",
+            ),
+        ],
+        generated_at="2026-12-16T00:00:00Z",
+    )
+    prior = tmp_path / "previous.json"
+    prior.write_text(json.dumps(prior_payload), encoding="utf-8")
+
+    # Live release still holds youtube, but spotify was deleted.
+    existing_assets = tmp_path / "existing_assets.json"
+    existing_assets.write_text(
+        json.dumps(
+            {
+                "assets": [
+                    {"name": "youtube-universal-morphe-v21.35.448.apk", "size": 200_000_000},
+                    {"name": "freshness.json", "size": 4096},
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    versions = {
+        "com.spotify.music": "9.2.4.2644",
+        "com.google.android.youtube": "21.35.448",
+    }
+    monkeypatch.setattr(cli, "resolve_public", lambda pkg, timeout=45: fmp(versions[pkg]))
+    monkeypatch.setattr(
+        cli,
+        "resolve_ceiling",
+        lambda pkg, **kwargs: _stub_ceiling(versions[pkg])(pkg, **kwargs),
+    )
+    monkeypatch.setattr(cli, "probe_mirrors", lambda *a, **k: ())
+    monkeypatch.setattr(cli, "find_java", lambda: "/usr/bin/java")
+
+    out = tmp_path / "freshness.json"
+    code = cli.main(
+        [
+            "freshness",
+            "--apps",
+            "spotify",
+            "youtube",
+            "--previous",
+            str(prior),
+            "--existing-assets",
+            str(existing_assets),
+            "--out",
+            str(out),
+        ]
+    )
+    assert code == 0
+    rows = {r["app"]: r for r in json.loads(out.read_text(encoding="utf-8"))["apps"]}
+    assert rows["spotify"]["previous_version"] is None
+    assert rows["spotify"]["status"] == fm.STATUS_BUILD
+    assert rows["spotify"]["target"] == "9.2.4.2644"
+    assert rows["youtube"]["previous_version"] == "21.35.448"
+    assert rows["youtube"]["status"] == fm.STATUS_SKIP
+
+
+def test_freshness_unreadable_existing_assets_preserves_floors(monkeypatch, tmp_path) -> None:
+    """Missing or malformed --existing-assets must never wipe valid floors."""
+    monkeypatch.setattr(cli, "resolve_public", _stub_public("9.2.4.2644"))
+    monkeypatch.setattr(cli, "resolve_ceiling", _stub_ceiling("9.2.4.2644"))
+    monkeypatch.setattr(cli, "probe_mirrors", lambda *a, **k: ())
+    monkeypatch.setattr(cli, "find_java", lambda: "/usr/bin/java")
+
+    prior = _previous_audit("spotify", "9.2.8.2987", tmp_path)
+    out = tmp_path / "freshness.json"
+
+    # Missing file
+    code = cli.main(
+        [
+            "freshness",
+            "--apps",
+            "spotify",
+            "--previous",
+            str(prior),
+            "--existing-assets",
+            str(tmp_path / "missing.json"),
+            "--out",
+            str(out),
+        ]
+    )
+    assert code == 0
+    row = json.loads(out.read_text(encoding="utf-8"))["apps"][0]
+    assert row["previous_version"] == "9.2.8.2987"
+    assert row["status"] == fm.STATUS_REGRESSION
+
+    # Malformed JSON
+    bad_assets = tmp_path / "bad.json"
+    bad_assets.write_text("{not valid json", encoding="utf-8")
+    code = cli.main(
+        [
+            "freshness",
+            "--apps",
+            "spotify",
+            "--previous",
+            str(prior),
+            "--existing-assets",
+            str(bad_assets),
+            "--out",
+            str(out),
+        ]
+    )
+    assert code == 0
+    row = json.loads(out.read_text(encoding="utf-8"))["apps"][0]
+    assert row["previous_version"] == "9.2.8.2987"
+    assert row["status"] == fm.STATUS_REGRESSION
+
+
+def test_default_bundle_repo_fallback_and_previous_version_propagation(monkeypatch, tmp_path) -> None:
+    """DEFAULT_BUNDLE_REPO is used when CatalogEntry.bundle_repo is None, and previous floor propagates."""
+    from types import SimpleNamespace
+    from engine.config import CatalogEntry
+    from engine.freshness import DEFAULT_BUNDLE_REPO
+
+    entry = CatalogEntry(
+        app="youtube",
+        source="morphe",
+        arches=("universal",),
+        package="com.google.android.youtube",
+        mirror="apkmirror",
+        pinned_version=None,
+        bundle_repo=None,
+    )
+    seen_repos: list[str] = []
+
+    def _capture_ceiling(package: str, **kwargs):
+        seen_repos.append(kwargs["repo"])
+        return _stub_ceiling("21.49.127")(package, **kwargs)
+
+    monkeypatch.setattr(cli, "load_catalog", lambda *a, **k: [entry])
+    monkeypatch.setattr(cli, "resolve_public", _stub_public("21.49.127"))
+    monkeypatch.setattr(cli, "resolve_ceiling", _capture_ceiling)
+    monkeypatch.setattr(cli, "probe_mirrors", lambda *a, **k: ())
+    monkeypatch.setattr(cli, "find_java", lambda: "/usr/bin/java")
+
+    prior = _previous_audit("youtube", "21.35.448", tmp_path)
+    out = tmp_path / "freshness.json"
+
+    assert (
+        cli.main(["freshness", "--apps", "youtube", "--previous", str(prior), "--out", str(out)])
+        == 0
+    )
+    assert seen_repos == [DEFAULT_BUNDLE_REPO]
+
+    # Verify cmd_matrix propagates previous floor unchanged.
+    matrix = tmp_path / "matrix.json"
+    assert cli.main(["matrix", "--in", str(out), "--out", str(matrix)]) == 0
+    include = json.loads(matrix.read_text(encoding="utf-8"))["include"]
+    assert include[0]["previous"] == "21.35.448"
+
+    # Verify cmd_build uses DEFAULT_BUNDLE_REPO and propagates ALWAYSLATEST_PREVIOUS_VERSION.
+    monkeypatch.setattr(cli, "DEFAULT_FRESHNESS", prior)
+    monkeypatch.setattr(cli, "ROOT", tmp_path)
+    captured_env: dict[str, str] = {}
+
+    def _fake_run(cmd, cwd=None, env=None, text=None):
+        captured_env.update(env or {})
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr(cli.subprocess, "run", _fake_run)
+    assert cli.main(["build", "--app", "youtube"]) == 0
+    assert seen_repos == [DEFAULT_BUNDLE_REPO, DEFAULT_BUNDLE_REPO]
+    assert captured_env["ALWAYSLATEST_PREVIOUS_VERSION"] == "21.35.448"
+    assert captured_env["ALWAYSLATEST_TARGET_VERSION"] == "21.49.127"
+
+
+def test_doctor_fails_when_morphe_cli_missing(monkeypatch, tmp_path, capsys) -> None:
+    monkeypatch.setattr(cli, "find_java", lambda: "/usr/bin/java")
+    code = cli.main(
+        ["--cli", str(tmp_path / "missing-morphe-cli.jar"), "doctor", "--offline", "--apps", "youtube"]
+    )
+    out = capsys.readouterr().out
+    assert code == 1
+    assert "morphe-cli    MISSING" in out
+    assert "RESULT        BLOCKED" in out
+
+
+def test_doctor_fails_on_unknown_requested_app(monkeypatch, tmp_path, capsys) -> None:
+    fake_cli = tmp_path / "morphe-cli.jar"
+    fake_cli.write_bytes(b"jar")
+    monkeypatch.setattr(cli, "find_java", lambda: "/usr/bin/java")
+
+    code = cli.main(
+        ["--cli", str(fake_cli), "doctor", "--offline", "--apps", "nonexistent-app"]
+    )
+    out = capsys.readouterr().out
+    assert code == 1
+    assert "nonexistent-app" in out
+    assert "MISSING_PACKAGE" in out
+    assert "RESULT        BLOCKED" in out
+
+
+def test_doctor_reports_orphaned_sources_without_deleting_them(monkeypatch, tmp_path, capsys) -> None:
+    fake_cli = tmp_path / "morphe-cli.jar"
+    fake_cli.write_bytes(b"jar")
+    monkeypatch.setattr(cli, "find_java", lambda: "/usr/bin/java")
+
+    code = cli.main(["--cli", str(fake_cli), "doctor", "--offline", "--apps", "youtube"])
+    out = capsys.readouterr().out
+    assert code == 0
+    assert "sources/kveld9.json" in out
+    assert "sources/prathxm-patches.json" in out
+    assert (cli.ROOT / "sources" / "kveld9.json").exists()
+    assert (cli.ROOT / "sources" / "prathxm-patches.json").exists()
+
+
+def test_doctor_fails_when_configured_source_or_package_missing(monkeypatch, tmp_path, capsys) -> None:
+    (tmp_path / "patch-config.json").write_text(
+        json.dumps(
+            {
+                "patch_list": [
+                    {"app_name": "alpha", "source": "missing-src"},
+                    {"app_name": "beta", "source": "broken-src"},
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    (tmp_path / "arch-config.json").write_text("[]", encoding="utf-8")
+    (tmp_path / "apps" / "apkmirror").mkdir(parents=True)
+    (tmp_path / "apps" / "apkmirror" / "beta.json").write_text(
+        json.dumps({"package": "com.example.beta"}), encoding="utf-8"
+    )
+    (tmp_path / "sources").mkdir(parents=True)
+    # Only a CLI entry, no resolvable bundle_repo
+    (tmp_path / "sources" / "broken-src.json").write_text(
+        json.dumps([{"user": "MorpheApp", "repo": "morphe-cli"}]), encoding="utf-8"
+    )
+    (tmp_path / "sources" / "orphan.json").write_text("[]", encoding="utf-8")
+
+    fake_cli = tmp_path / "morphe-cli.jar"
+    fake_cli.write_bytes(b"jar")
+    monkeypatch.setattr(cli, "ROOT", tmp_path)
+    monkeypatch.setattr(cli, "find_java", lambda: "/usr/bin/java")
+
+    code = cli.main(["--cli", str(fake_cli), "doctor", "--offline"])
+    out = capsys.readouterr().out
+    assert code == 1
+    assert "alpha: missing package configuration" in out
+    assert "alpha: missing sources/missing-src.json" in out
+    assert "beta: sources/broken-src.json has no resolvable bundle_repo" in out
+    assert "sources/orphan.json" in out
+    assert "RESULT        BLOCKED" in out
