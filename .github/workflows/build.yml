@@ -467,27 +467,11 @@ jobs:
             --assets out/artifacts.json \
             --out out/freshness.json
 
-      - name: Record what the release already holds
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          gh release view latest --json assets > out/existing.json 2>/dev/null || \
-            echo '{"assets": []}' > out/existing.json
-          cat out/existing.json
-
-      - name: Render the release body from the artifacts that arrived
-        run: |
-          python -m engine notes \
-            --in out/freshness.json \
-            --assets out/artifacts.json \
-            --existing out/existing.json \
-            --out out/RELEASE_NOTES.md
-
       - name: Assemble release assets
         id: assets
         run: |
           shopt -s nullglob
-          files=(out/freshness.json out/RELEASE_NOTES.md)
+          files=(out/freshness.json)
           for apk in apks/*.apk; do files+=("$apk"); done
           printf '%s\n' "${files[@]}" > assets.txt
           cat assets.txt
@@ -499,7 +483,7 @@ jobs:
         run: |
           gh release view latest >/dev/null 2>&1 || \
             gh release create latest --title "alwayslatest — freshness audit" \
-              --notes-file out/RELEASE_NOTES.md
+              --notes "Initializing release..."
 
       - name: Upload assets
         env:
@@ -562,6 +546,26 @@ jobs:
               sys.exit(1)
           print("every build is present in the release")
           PY
+
+      - name: Record what the release holds after pruning
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release view latest --json assets > out/existing.json
+          cat out/existing.json
+
+      - name: Render the release body from the post-prune release
+        run: |
+          python -m engine notes \
+            --in out/freshness.json \
+            --assets out/artifacts.json \
+            --existing out/existing.json \
+            --out out/RELEASE_NOTES.md
+
+      - name: Upload release notes
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload latest out/RELEASE_NOTES.md --clobber
 
       - name: Update release body
         env:

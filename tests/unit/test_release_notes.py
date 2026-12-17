@@ -123,6 +123,156 @@ def test_the_release_does_not_claim_to_hold_nothing_when_it_holds_assets() -> No
     assert "no APK was attached to this release" not in body
 
 
+def test_upgraded_version_excludes_superseded_apk_from_held() -> None:
+    """Run 49991806690 listed pruned truecaller v26.48.7 as held beside v26.49.9."""
+    payload = to_json(
+        [
+            _record("truecaller", "BUILD", "26.49.9", "26.49.9", "26.49.9"),
+            _record("youtube", "SKIP", None, "21.49.127", "21.35.448"),
+        ],
+        generated_at="2026-12-17T06:28:35Z",
+    )
+    body = render_release_notes(
+        payload,
+        artifacts=[
+            {
+                "app": "truecaller",
+                "name": "truecaller-arm64-v8a-heval99-v26.49.9.apk",
+                "size_bytes": 106_640_179,
+                "sha256": "0123456789abcdef0123456789abcdef",
+            }
+        ],
+        existing=[
+            {"name": "truecaller-arm64-v8a-heval99-v26.48.7.apk", "size_bytes": 106_640_179},
+            {"name": "youtube-universal-morphe-v21.35.448.apk", "size_bytes": 200_929_369},
+        ],
+    )
+    attached = body.split("## Attached in this run")[1].split("## Held in the release")[0]
+    held = body.split("## Held in the release, not rebuilt this run")[1].split("## ")[0]
+    assert "truecaller-arm64-v8a-heval99-v26.49.9.apk" in attached
+    assert "truecaller-arm64-v8a-heval99-v26.48.7.apk" not in held
+    assert "youtube-universal-morphe-v21.35.448.apk" in held
+
+
+def test_host_renamed_apk_is_not_duplicated_in_held() -> None:
+    """GitHub rewrites spaces to dots on upload; canonical matching prevents duplicates."""
+    payload = to_json(
+        [
+            _record("discord", "BUILD", "351.11 - Stable", "351.11 - Stable", "351.11 - Stable"),
+            _record("netflix", "BUILD", "9.95.0 build 3 74836", "9.95.0 build 3 74836", "9.95.0 build 3 74836"),
+        ],
+        generated_at="2026-12-17T06:28:35Z",
+    )
+    body = render_release_notes(
+        payload,
+        artifacts=[
+            {
+                "app": "discord",
+                "name": "discord-arm64-v8a-venus-v351.11 - Stable.apk",
+                "size_bytes": 150_000_000,
+                "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            },
+            {
+                "app": "netflix",
+                "name": "netflix-arm64-v8a-kazexor-patches-v9.95.0 build 3 74836.apk",
+                "size_bytes": 120_000_000,
+                "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            },
+        ],
+        existing=[
+            {"name": "discord-arm64-v8a-venus-v351.11.-.Stable.apk", "size_bytes": 150_000_000},
+            {"name": "netflix-arm64-v8a-kazexor-patches-v9.95.0.build.3.74836.apk", "size_bytes": 120_000_000},
+        ],
+    )
+    assert "discord-arm64-v8a-venus-v351.11 - Stable.apk" in body
+    assert "netflix-arm64-v8a-kazexor-patches-v9.95.0 build 3 74836.apk" in body
+    assert "## Held in the release, not rebuilt this run" not in body
+    assert "discord-arm64-v8a-venus-v351.11.-.Stable.apk" not in body
+    assert "netflix-arm64-v8a-kazexor-patches-v9.95.0.build.3.74836.apk" not in body
+
+
+def test_host_renamed_unknown_identity_apk_matches_canonically() -> None:
+    """Even when asset_identity() is None, canonical matching deduplicates host renames."""
+    payload = to_json(
+        [_record("custom", "BUILD", "1.0", "1.0", "1.0")],
+        generated_at="2026-12-17T06:28:35Z",
+    )
+    body = render_release_notes(
+        payload,
+        artifacts=[
+            {
+                "app": "custom",
+                "name": "custom app v1 - Stable.apk",
+                "size_bytes": 10_000_000,
+                "sha256": "cccccccccccccccccccccccccccccccc",
+            }
+        ],
+        existing=[
+            {"name": "custom.app.v1.-.Stable.apk", "size_bytes": 10_000_000},
+        ],
+    )
+    assert "custom app v1 - Stable.apk" in body
+    assert "## Held in the release, not rebuilt this run" not in body
+    assert "custom.app.v1.-.Stable.apk" not in body
+
+
+def test_rebuilding_one_arch_retains_other_arch_in_held() -> None:
+    """Identity is (app, arch): rebuilding arm64-v8a keeps armeabi-v7a held."""
+    payload = to_json(
+        [_record("truecaller", "BUILD", "26.49.9", "26.49.9", "26.49.9")],
+        generated_at="2026-12-17T06:28:35Z",
+    )
+    body = render_release_notes(
+        payload,
+        artifacts=[
+            {
+                "app": "truecaller",
+                "name": "truecaller-arm64-v8a-heval99-v26.49.9.apk",
+                "size_bytes": 106_640_179,
+                "sha256": "0123456789abcdef0123456789abcdef",
+            }
+        ],
+        existing=[
+            {"name": "truecaller-arm64-v8a-heval99-v26.48.7.apk", "size_bytes": 106_640_179},
+            {"name": "truecaller-armeabi-v7a-heval99-v26.48.7.apk", "size_bytes": 95_000_000},
+        ],
+    )
+    held = body.split("## Held in the release, not rebuilt this run")[1].split("## ")[0]
+    assert "truecaller-arm64-v8a-heval99-v26.48.7.apk" not in held
+    assert "truecaller-armeabi-v7a-heval99-v26.48.7.apk" in held
+
+
+def test_unknown_and_unchanged_assets_stay_in_held() -> None:
+    """Non-superseded APKs and unknown filenames with None identity remain held."""
+    payload = to_json(
+        [
+            _record("truecaller", "BUILD", "26.49.9", "26.49.9", "26.49.9"),
+            _record("reddit", "UP_TO_DATE", "2026.40.0", "2026.40.0", "2026.40.0"),
+        ],
+        generated_at="2026-12-17T06:28:35Z",
+    )
+    body = render_release_notes(
+        payload,
+        artifacts=[
+            {
+                "app": "truecaller",
+                "name": "truecaller-arm64-v8a-heval99-v26.49.9.apk",
+                "size_bytes": 106_640_179,
+                "sha256": "0123456789abcdef0123456789abcdef",
+            }
+        ],
+        existing=[
+            {"name": "reddit-arm64-v8a-morphe-v2026.40.0.apk", "size_bytes": 90_000_000},
+            {"name": "custom-unpatterned.apk", "size_bytes": 12_345_678},
+            {"name": "freshness.json", "size_bytes": 4096},
+        ],
+    )
+    held = body.split("## Held in the release, not rebuilt this run")[1].split("## ")[0]
+    assert "reddit-arm64-v8a-morphe-v2026.40.0.apk" in held
+    assert "custom-unpatterned.apk" in held
+    assert "freshness.json" in held
+
+
 def test_skip_is_counted_and_explained() -> None:
     payload = to_json(
         [_record("youtube", "SKIP", None, "21.49.127", "21.35.448")],

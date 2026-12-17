@@ -15,7 +15,7 @@ from __future__ import annotations
 import re
 from typing import Iterable
 
-__all__ = ["asset_identity", "plan_prune", "missing_from_release"]
+__all__ = ["asset_identity", "canonical_name", "plan_prune", "missing_from_release"]
 
 # youtube-universal-morphe-v21.35.448.apk
 # youtube-music-arm64-v8a-morphe-v9.35.54.apk
@@ -51,7 +51,7 @@ def asset_identity(name: str) -> tuple[str, str] | None:
     return None
 
 
-def _canonical(name: str) -> str:
+def canonical_name(name: str) -> str:
     """A name with every separator collapsed, for "is this the same asset?".
 
     GitHub rewrote the spaces in ``discord-...-v351.11 - Stable.apk`` to dots on
@@ -60,6 +60,9 @@ def _canonical(name: str) -> str:
     body listed discord and netflix and the release itself did not have them.
     """
     return re.sub(r"[^a-z0-9]+", "-", name.lower())
+
+
+_canonical = canonical_name
 
 
 def plan_prune(existing: Iterable[str], incoming: Iterable[str]) -> list[str]:
@@ -73,7 +76,7 @@ def plan_prune(existing: Iterable[str], incoming: Iterable[str]) -> list[str]:
     """
     incoming = list(incoming)
     incoming_set = set(incoming)
-    incoming_canonical = {_canonical(name) for name in incoming}
+    incoming_canonical = {canonical_name(name) for name in incoming}
     incoming_ids = {asset_identity(name) for name in incoming} - {None}
 
     doomed: list[str] = []
@@ -82,7 +85,7 @@ def plan_prune(existing: Iterable[str], incoming: Iterable[str]) -> list[str]:
             continue
         # The same file under the host's own sanitisation is still this run's
         # upload, not a superseded one.
-        if _canonical(name) in incoming_canonical:
+        if canonical_name(name) in incoming_canonical:
             continue
         identity = asset_identity(name)
         if identity is None:
@@ -104,5 +107,5 @@ def missing_from_release(built: Iterable[str], held: Iterable[str]) -> list[str]
     ``held`` is compared canonically, because GitHub rewrites spaces to dots on
     upload and the stored name is not the local one.
     """
-    held_canonical = {_canonical(name) for name in held}
-    return [name for name in built if _canonical(name) not in held_canonical]
+    held_canonical = {canonical_name(name) for name in held}
+    return [name for name in built if canonical_name(name) not in held_canonical]
