@@ -195,7 +195,7 @@ export function StorePage() {
         <div className="flex items-center gap-2 flex-wrap">
           <button
             onClick={() => setShowObtainiumModal(true)}
-            className="flex items-center gap-1.5 h-9 px-3.5 rounded-xl border border-border text-xs sm:text-[13px] font-semibold bg-card hover:bg-muted active:scale-[0.98] transition-all shadow-xs"
+            className="flex items-center gap-1.5 h-9 px-3.5 rounded-xl border border-input text-xs sm:text-[13px] font-semibold bg-card hover:bg-muted active:scale-[0.98] transition-all shadow-xs"
           >
             <Smartphone size={14} className="text-foreground" />
             <span>Obtainium setup</span>
@@ -204,7 +204,7 @@ export function StorePage() {
             href={`${import.meta.env.BASE_URL}downloads.html`}
             target="_blank"
             rel="noopener noreferrer"
-            className="flex items-center gap-1.5 h-9 px-3 rounded-xl border border-border text-xs sm:text-[13px] font-medium bg-card hover:bg-muted text-muted-foreground hover:text-foreground transition-all shadow-xs"
+            className="flex items-center gap-1.5 h-9 px-3 rounded-xl border border-input text-xs sm:text-[13px] font-medium bg-card hover:bg-muted text-muted-foreground hover:text-foreground transition-all shadow-xs"
           >
             <Download size={13} />
             <span className="hidden sm:inline">All downloads</span>
@@ -372,7 +372,7 @@ export function StorePage() {
                   readOnly
                   value={BULK_URL}
                   onFocus={(e) => e.target.select()}
-                  className="flex-1 h-10 bg-background border border-border rounded-xl px-3 text-xs font-mono focus:outline-none focus:border-foreground min-w-0"
+                  className="flex-1 h-10 bg-background border border-input rounded-xl px-3 text-xs font-mono focus:outline-none focus:border-foreground min-w-0"
                 />
                 <button
                   onClick={() => {

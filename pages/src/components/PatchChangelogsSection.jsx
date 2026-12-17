@@ -55,13 +55,13 @@ export function PatchChangelogsSection({ patchChangelogs, onFilterByApp }) {
         <div className="flex items-center gap-2">
           <button
             onClick={() => setExpandedSources(entries.reduce((acc, [key]) => ({ ...acc, [key]: true }), {}))}
-            className="h-8 px-3 rounded-lg text-xs font-medium border border-border hover:bg-muted transition-colors"
+            className="h-8 px-3 rounded-lg text-xs font-medium border border-input hover:bg-muted transition-colors"
           >
             Expand all
           </button>
           <button
             onClick={() => setExpandedSources({})}
-            className="h-8 px-3 rounded-lg text-xs font-medium border border-border hover:bg-muted transition-colors"
+            className="h-8 px-3 rounded-lg text-xs font-medium border border-input hover:bg-muted transition-colors"
           >
             Collapse
           </button>
@@ -145,7 +145,7 @@ export function PatchChangelogsSection({ patchChangelogs, onFilterByApp }) {
                           key={app}
                           onClick={() => onFilterByApp && onFilterByApp(app)}
                           title={`Filter by ${app}`}
-                          className="h-7 px-2.5 rounded-md border border-border text-xs font-medium capitalize hover:bg-muted transition-colors"
+                          className="h-7 px-2.5 rounded-md border border-input text-xs font-medium capitalize hover:bg-muted transition-colors"
                         >
                           {app.replace(/-/g, ' ')}
                         </button>

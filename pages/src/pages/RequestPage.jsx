@@ -115,16 +115,16 @@ function Field({ label, hint, error, children }) {
 }
 
 const inputClass =
-  'w-full h-10 px-3 bg-background border border-border rounded-lg text-sm placeholder:text-muted-foreground focus:outline-none focus:border-foreground transition-colors';
+  'w-full h-10 px-3 bg-background border border-input rounded-lg text-sm placeholder:text-muted-foreground focus:outline-none focus:border-foreground transition-colors';
 
 const selectClass =
-  'w-full appearance-none h-10 pl-3 pr-8 bg-background border border-border rounded-lg text-[13px] font-medium focus:outline-none focus:border-foreground cursor-pointer transition-colors';
+  'w-full appearance-none h-10 pl-3 pr-8 bg-background border border-input rounded-lg text-[13px] font-medium focus:outline-none focus:border-foreground cursor-pointer transition-colors';
 
 const primaryButton =
   'h-10 px-4 inline-flex items-center justify-center gap-2 bg-foreground text-background rounded-lg text-[13px] font-semibold hover:opacity-85 transition-opacity disabled:opacity-40 disabled:cursor-not-allowed';
 
 const secondaryButton =
-  'h-9 px-3 inline-flex items-center justify-center gap-1.5 bg-background text-foreground border border-border rounded-lg text-[13px] font-semibold hover:bg-muted transition-colors';
+  'h-9 px-3 inline-flex items-center justify-center gap-1.5 bg-background text-foreground border border-input rounded-lg text-[13px] font-semibold hover:bg-muted transition-colors';
 
 export function RequestPage({ onOpenStore }) {
   const [catalog, setCatalog] = useState(null);
@@ -447,7 +447,7 @@ export function RequestPage({ onOpenStore }) {
             href={WORKFLOW_URL}
             target="_blank"
             rel="noopener noreferrer"
-            className="px-3 py-1.5 rounded-lg border border-border bg-card flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground transition-colors"
+            className="px-3 py-1.5 rounded-lg border border-input bg-card flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground transition-colors"
           >
             <Terminal size={12} />
             <span>Pipeline</span>
@@ -537,7 +537,7 @@ export function RequestPage({ onOpenStore }) {
           }
         >
           <div className="space-y-2">
-            <div className="grid grid-cols-2 gap-1 p-1 rounded-lg border border-border bg-background w-full sm:w-fit sm:min-w-[280px]">
+            <div className="grid grid-cols-2 gap-1 p-1 rounded-lg border border-input bg-background w-full sm:w-fit sm:min-w-[280px]">
               {[
                 { id: 'known', label: 'Existing source' },
                 { id: 'custom', label: 'Custom repository' },
@@ -597,7 +597,7 @@ export function RequestPage({ onOpenStore }) {
           label="Architecture"
           hint="arm64-v8a is optimized for 64-bit devices; universal works across all architectures and falls back automatically if arm64 is unavailable."
         >
-          <div className="grid grid-cols-2 gap-1 p-1 rounded-lg border border-border bg-background w-full sm:w-fit sm:min-w-[280px]">
+          <div className="grid grid-cols-2 gap-1 p-1 rounded-lg border border-input bg-background w-full sm:w-fit sm:min-w-[280px]">
             {[
               { id: 'arm64-v8a', label: 'arm64-v8a (64-bit)' },
               { id: 'universal', label: 'Universal (All)' },
@@ -763,7 +763,7 @@ export function RequestPage({ onOpenStore }) {
             <button
               type="button"
               onClick={() => setRefreshNonce((value) => value + 1)}
-              className="h-7 px-2 inline-flex items-center gap-1 rounded-md border border-border font-semibold hover:bg-muted transition-colors"
+              className="h-7 px-2 inline-flex items-center gap-1 rounded-md border border-input font-semibold hover:bg-muted transition-colors"
             >
               <RefreshCw size={11} />
               Refresh

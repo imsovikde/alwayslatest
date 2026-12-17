@@ -11,7 +11,7 @@
     --muted: 0 0% 92%;            /* #eaeaea */
     --muted-foreground: 0 0% 45%; /* #737373 */
     --border: 0 0% 83%;           /* #d4d4d4 */
-    --input: 0 0% 83%;            /* #d4d4d4 */
+    --input: 0 0% 50%;            /* #808080 */
     --ring: 0 0% 4%;              /* #0a0a0a */
     --destructive: 0 0% 4%;       /* #0a0a0a */
     --radius: 0.75rem;
@@ -29,7 +29,7 @@
     --muted: 0 0% 12%;
     --muted-foreground: 0 0% 64%;
     --border: 0 0% 18%;
-    --input: 0 0% 18%;
+    --input: 0 0% 46%;            /* #757575 */
     --ring: 0 0% 99%;             /* #fcfcfc */
     --destructive: 0 0% 99%;
 

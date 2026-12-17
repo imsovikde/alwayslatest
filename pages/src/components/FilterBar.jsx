@@ -34,7 +34,7 @@ export function FilterBar({
   const hasFilters = searchQuery || selectedSource !== 'all';
 
   const selectClass =
-    'w-full sm:w-auto appearance-none h-10 pl-3 pr-8 bg-background border border-border rounded-lg text-[13px] font-medium focus:outline-none focus:border-foreground cursor-pointer transition-colors';
+    'w-full sm:w-auto appearance-none h-10 pl-3 pr-8 bg-background border border-input rounded-lg text-[13px] font-medium focus:outline-none focus:border-foreground cursor-pointer transition-colors';
 
   return (
     <div className="bg-card rounded-xl border border-border p-3 space-y-3">
@@ -46,7 +46,7 @@ export function FilterBar({
             placeholder="Search apps…"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            className="w-full h-10 pl-9 pr-9 bg-background border border-border rounded-lg text-sm placeholder:text-muted-foreground focus:outline-none focus:border-foreground transition-colors"
+            className="w-full h-10 pl-9 pr-9 bg-background border border-input rounded-lg text-sm placeholder:text-muted-foreground focus:outline-none focus:border-foreground transition-colors"
           />
           {searchQuery && (
             <button
