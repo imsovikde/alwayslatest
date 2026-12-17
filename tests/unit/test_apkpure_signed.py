@@ -121,3 +121,23 @@ def test_the_latest_lookup_reads_the_signed_list(monkeypatch) -> None:
     version = apkpure.get_latest_version("pinterest", {"package": "com.pinterest"})
     assert version == "14.25.0"
 
+
+def test_signed_entries_filters_tv_wear_and_prerelease_variants(monkeypatch) -> None:
+    _serve(
+        monkeypatch,
+        _payload(
+            "YouTube_for_Android_TV_v22.0.0_apkpure.com.apk",
+            "YouTube_Wear_OS_v22.1.0_apkpure.com.apk",
+            "YouTube_v22.2.0-beta_apkpure.com.apk",
+            "YouTube_v22.3.0-alpha_apkpure.com.apk",
+            "YouTube_v22.4.0-canary_apkpure.com.apk",
+            "YouTube_v22.5.0-nightly_apkpure.com.apk",
+            "YouTube_v21.49.127_apkpure.com.apk",
+        ),
+    )
+    entries = apkpure._signed_entries("com.google.android.youtube")
+    assert [e["version"] for e in entries] == ["21.49.127"]
+    url, version = apkpure.signed_download_url("com.google.android.youtube")
+    assert version == "21.49.127"
+    assert "tok6" in url
+

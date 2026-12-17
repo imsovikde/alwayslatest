@@ -14,7 +14,12 @@ import json
 
 from . import version as v
 from .model import SourceProbe
-from .public_version import _fetch, APKPURE_HEADERS, UA  # noqa: PLC2701 - shared transport
+from .public_version import (  # noqa: PLC2701 - shared transport
+    APKPURE_HEADERS,
+    UA,
+    _fetch,
+    aptoide_app_get_url,
+)
 
 __all__ = ["probe_mirrors", "probe_apkpure_version", "probe_aptoide_version"]
 
@@ -39,7 +44,7 @@ def probe_apkpure_version(package: str, target: str, timeout: int = 45) -> Sourc
 
 def probe_aptoide_version(package: str, target: str, timeout: int = 30) -> SourceProbe:
     """Does Aptoide currently serve ``target``?"""
-    url = f"https://ws75.aptoide.com/api/7/app/get/package_name={package}"
+    url = aptoide_app_get_url(package)
     name = "dl:aptoide"
     try:
         status, body = _fetch(url, {}, timeout)
@@ -55,6 +60,14 @@ def probe_aptoide_version(package: str, target: str, timeout: int = 30) -> Sourc
         return SourceProbe(name=name, url=url, status=status, error="response was not JSON")
 
     node = payload.get("nodes", {}).get("meta", {}).get("data", {}) or {}
+    returned_pkg = (node.get("package") or "").strip()
+    if returned_pkg and returned_pkg != package:
+        return SourceProbe(
+            name=name,
+            url=url,
+            status=status,
+            error=f"package mismatch: expected {package}, got {returned_pkg}",
+        )
     served = ((node.get("file") or {}).get("vername") or "").strip()
     if not served:
         return SourceProbe(name=name, url=url, status=status, error="no version in record")

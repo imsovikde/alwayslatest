@@ -22,6 +22,7 @@ safe; disagreement is still recorded so a reader can see the spread.
 
 from __future__ import annotations
 
+import base64
 import gzip
 import io
 import json
@@ -31,6 +32,7 @@ import urllib.error
 import urllib.request
 from typing import Iterable
 
+from ..http_retry import get_header_ci, retry_urlopen
 from . import version as v
 from .model import PublicProbe, SourceProbe
 
@@ -39,6 +41,8 @@ __all__ = [
     "resolve_aptoide",
     "resolve_playstore",
     "resolve_public",
+    "aptoide_app_get_url",
+    "is_eligible_apkpure_filename",
     "DEFAULT_SOURCES",
 ]
 
@@ -65,28 +69,67 @@ APKPURE_HEADERS = {
 #: reference for the live tests.
 _VERSION_RE = re.compile(rb"(?<![\d.])(\d{1,4}(?:\.\d{1,4}){1,4})(?![\d.])")
 
-#: Aptoide is deliberately absent. Its default ``/app/get`` answers from an
-#: arbitrary store, and for the catalogue's most important apps that store is
-#: the TV or watch variant: YouTube came back as 20.26.46 from ``appstv`` and
-#: Google Maps as 11.127.0102 from ``appswatch``, both far below the phone
-#: release. A source that confidently names the wrong variant is worse than a
-#: source that is silent, because "take the highest answer" cannot tell.
-#: ``resolve_aptoide`` is kept for explicit use and for the live tests.
-DEFAULT_SOURCES = ("apkpure_api", "playstore_html")
+#: Three credential-free, package-verified phone sources.
+#: ``aptoide_api`` queries with ``leanback=0``, verifies ``node["package"]``,
+#: and rejects TV/watch stores so it cannot pollute phone version resolution.
+#: Every probe is recorded in ``PublicProbe.sources`` for disagreement visibility.
+DEFAULT_SOURCES = ("apkpure_api", "playstore_html", "aptoide_api")
+
+_APTOIDE_LEANBACK_Q = base64.b64encode(b"leanback=0").decode("ascii")
+_APTOIDE_NON_PHONE_STORE_RE = re.compile(
+    r"(?:^|[^a-z0-9])(?:appstv|appswatch|tv|watch|wear|leanback)(?:$|[^a-z0-9])",
+    re.IGNORECASE,
+)
+
+#: Non-phone and prerelease markers in APKPure `_fn` filenames.
+#: Uses non-alphanumeric token boundaries because `_` is a word char in `\b`.
+_APKPURE_NON_PHONE_RE = re.compile(
+    r"(?<![A-Za-z0-9])(?:android[\s._-]*tv|tv|leanback|wear[\s._-]*os|wear|watch|smartwatch)(?![A-Za-z0-9])",
+    re.IGNORECASE,
+)
+_APKPURE_PRERELEASE_RE = re.compile(
+    r"(?<![A-Za-z0-9])(?:beta|alpha|canary|nightly)(?:\d+)?(?![A-Za-z0-9])",
+    re.IGNORECASE,
+)
+
+
+def is_eligible_apkpure_filename(
+    filename: str,
+    *,
+    allow_prerelease: bool = False,
+    allow_non_phone: bool = False,
+) -> bool:
+    """Return True when an APKPure ``_fn`` filename is an eligible phone release.
+
+    Excludes TV, Wear, Watch, and prerelease (beta/alpha/canary/nightly) builds
+    unless explicitly requested.
+    """
+    if not allow_non_phone and _APKPURE_NON_PHONE_RE.search(filename):
+        return False
+    if not allow_prerelease and _APKPURE_PRERELEASE_RE.search(filename):
+        return False
+    return True
+
+
+def aptoide_app_get_url(package: str) -> str:
+    """Build an Aptoide ``/app/get`` URL scoped to non-leanback phone releases."""
+    return (
+        f"https://ws75.aptoide.com/api/7/app/get/package_name={package}"
+        f"?q={_APTOIDE_LEANBACK_Q}&leanback=0"
+    )
 
 
 def _fetch(url: str, headers: dict[str, str] | None = None, timeout: int = 30) -> tuple[int, bytes]:
     """GET a URL and return (status, body). Never raises for HTTP errors."""
     request = urllib.request.Request(url, headers={"User-Agent": UA, **(headers or {})})
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
-            body = response.read()
-            if response.headers.get("Content-Encoding") == "gzip":
-                body = gzip.GzipFile(fileobj=io.BytesIO(body)).read()
-            return response.status, body
+        status, resp_headers, body = retry_urlopen(request, timeout=timeout)
+        if get_header_ci(resp_headers, "Content-Encoding") == "gzip":
+            body = gzip.GzipFile(fileobj=io.BytesIO(body)).read()
+        return status, body
     except urllib.error.HTTPError as exc:
         return exc.code, b""
-    except (urllib.error.URLError, socket.timeout, ConnectionError) as exc:
+    except (urllib.error.URLError, socket.timeout, TimeoutError, ConnectionError) as exc:
         reason = getattr(exc, "reason", exc)
         raise ConnectionError(str(reason)) from exc
 
@@ -151,16 +194,25 @@ def resolve_apkpure(package: str, timeout: int = 45) -> SourceProbe:
     return SourceProbe(name=name, url=url, status=status, version=v.max_version(found))
 
 
-def versions_from_apkpure(body: bytes) -> tuple[str, ...]:
-    """Decode every ``_fn`` filename in an APKPure payload into its version."""
-    import base64
-
+def versions_from_apkpure(
+    body: bytes,
+    *,
+    allow_prerelease: bool = False,
+    allow_non_phone: bool = False,
+) -> tuple[str, ...]:
+    """Decode every eligible ``_fn`` filename in an APKPure payload into its version."""
     found: list[str] = []
     for match in _APKPURE_FILENAME.finditer(body):
         raw = match.group(1)
         try:
             filename = base64.b64decode(raw + b"=" * (-len(raw) % 4)).decode("ascii")
         except (ValueError, UnicodeDecodeError):
+            continue
+        if not is_eligible_apkpure_filename(
+            filename,
+            allow_prerelease=allow_prerelease,
+            allow_non_phone=allow_non_phone,
+        ):
             continue
         version = _APKPURE_VERSION.search(filename)
         if version:
@@ -169,8 +221,8 @@ def versions_from_apkpure(body: bytes) -> tuple[str, ...]:
 
 
 def resolve_aptoide(package: str, timeout: int = 30) -> SourceProbe:
-    """Read Aptoide's JSON app record. Reliable, frequently stale."""
-    url = f"https://ws75.aptoide.com/api/7/app/get/package_name={package}"
+    """Read Aptoide's JSON app record for phone releases with package verification."""
+    url = aptoide_app_get_url(package)
     name = "aptoide_api"
     try:
         status, body = _fetch(url, {}, timeout)
@@ -192,6 +244,24 @@ def resolve_aptoide(package: str, timeout: int = 30) -> SourceProbe:
     )
     if not node:
         return SourceProbe(name=name, url=url, status=status, error="no app record in payload")
+
+    returned_pkg = (node.get("package") or "").strip()
+    if returned_pkg != package:
+        return SourceProbe(
+            name=name,
+            url=url,
+            status=status,
+            error=f"package mismatch: expected {package}, got {returned_pkg or 'none'}",
+        )
+
+    store_name = ((node.get("store") or {}).get("name") or "").strip()
+    if store_name and _APTOIDE_NON_PHONE_STORE_RE.search(store_name):
+        return SourceProbe(
+            name=name,
+            url=url,
+            status=status,
+            error=f"non-phone store rejected: {store_name}",
+        )
 
     for key in ("file",):
         file_block = node.get(key) or {}

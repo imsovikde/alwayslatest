@@ -4,6 +4,8 @@ import logging
 import time
 import requests as std_requests
 
+from engine.freshness.public_version import is_eligible_apkpure_filename
+from engine.http_retry import retry_http
 from src import session
 from bs4 import BeautifulSoup
 from urllib.parse import quote
@@ -59,8 +61,13 @@ _ARCH_WORDS = {
 }
 
 
-def _signed_entries(package: str) -> list[dict]:
-    """Every release APKPure will serve, as ``{version, filename, url}``.
+def _signed_entries(
+    package: str,
+    *,
+    allow_prerelease: bool = False,
+    allow_non_phone: bool = False,
+) -> list[dict]:
+    """Every eligible release APKPure will serve, as ``{version, filename, url}``.
 
     The mobile API answers with a protobuf, but it embeds the signed download
     URL for each release and the URL carries ``_fn`` — the base64 of the real
@@ -69,7 +76,7 @@ def _signed_entries(package: str) -> list[dict]:
     the container without needing a versionCode.
     """
     url = f"{_MOBILE_API_BASE}/app_version?hl=en-US&package_name={package}"
-    resp = std_requests.get(url, headers=_SIGNED_HEADERS, timeout=40)
+    resp = retry_http(lambda: std_requests.get(url, headers=_SIGNED_HEADERS, timeout=40))
     if resp.status_code != 200 or not resp.content:
         logging.debug(f"APKPure signed list: status {resp.status_code} for {package}")
         return []
@@ -84,6 +91,12 @@ def _signed_entries(package: str) -> list[dict]:
                 encoded.group(1) + b"=" * (-len(encoded.group(1)) % 4)
             ).decode("utf-8", "replace")
         except Exception:
+            continue
+        if not is_eligible_apkpure_filename(
+            filename,
+            allow_prerelease=allow_prerelease,
+            allow_non_phone=allow_non_phone,
+        ):
             continue
         match = _FILENAME_VERSION.search(filename)
         if not match:
@@ -116,7 +129,8 @@ def signed_download_url(
     a version the newest release is returned, which is what the "latest" retry
     in the build path wants.
     """
-    entries = _signed_entries(package)
+    allow_prerelease = bool(version and not is_eligible_apkpure_filename(version, allow_non_phone=True))
+    entries = _signed_entries(package, allow_prerelease=allow_prerelease)
     if not entries:
         return None
 
@@ -161,7 +175,7 @@ def _get(url: str, **kwargs):
     time.sleep(_SLEEP)
     kwargs.setdefault("headers", HEADERS)
     kwargs.setdefault("timeout", 20)
-    return session.get(url, **kwargs)
+    return retry_http(lambda: session.get(url, **kwargs))
 
 
 def _slug_candidates(config: dict) -> list[str]:
@@ -232,7 +246,7 @@ def get_version_code_from_api(package: str, version_name: str) -> int | None:
     try:
         url = f"{_MOBILE_API_BASE}/app_version?pkg={package}"
         logging.info(f"APKPure API: resolving versionCode for {package} {version_name}")
-        resp = std_requests.get(url, headers=_MOBILE_API_HEADERS, timeout=20)
+        resp = retry_http(lambda: std_requests.get(url, headers=_MOBILE_API_HEADERS, timeout=20))
         if resp.status_code != 200:
             logging.debug(f"APKPure API: status {resp.status_code} for {package}")
             return None
