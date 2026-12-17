@@ -92,13 +92,14 @@ export function AppCard({ appName, appEntries, isRecentlyUpdated, manifestUpdate
             type="button"
             onClick={copyPackageName}
             title="Click to copy package name"
-            className="flex items-center gap-1.5 text-[11px] font-mono text-muted-foreground hover:text-foreground transition-colors mb-2.5 max-w-full text-left truncate group/pkg"
+            aria-label={`Copy package name ${packageName}`}
+            className="flex items-center gap-1.5 min-h-7 min-w-7 py-1 px-1.5 -mx-1.5 rounded-md text-[11px] font-mono text-muted-foreground hover:text-foreground hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground/40 transition-colors mb-2.5 max-w-full text-left truncate group/pkg"
           >
             <span className="truncate">{packageName}</span>
             {copiedPkg ? (
-              <Check size={11} className="text-foreground shrink-0" />
+              <Check size={11} aria-hidden="true" className="text-foreground shrink-0" />
             ) : (
-              <Copy size={11} className="opacity-0 group-hover/pkg:opacity-100 shrink-0 transition-opacity" />
+              <Copy size={11} aria-hidden="true" className="opacity-70 group-hover/pkg:opacity-100 group-focus-visible/pkg:opacity-100 shrink-0 transition-opacity" />
             )}
           </button>
         )}
